@@ -223,7 +223,9 @@ def _draw_skeleton(
             bone_pairs.append((p1, p2))
 
     if neck and pelvis:
-        bone_pairs.append((neck, pelvis))
+        max_torso = max(120.0, sh_w * 3.0) if sh_w > 15.0 else 1e9
+        if float(np.hypot(pelvis[0] - neck[0], pelvis[1] - neck[1])) <= max_torso:
+            bone_pairs.append((neck, pelvis))
 
     # Subtle head anchor ONLY (never draws a distracting circle over close-up faces/glasses!)
     face_pts = [(kps[i][0], kps[i][1]) for i in (0, 1, 2) if valid(i, 0.45)]
@@ -1018,8 +1020,8 @@ class DetectionService:
                     confs = boxes.conf.cpu().numpy()
 
                     # Lightweight multi-class context check (backpack, handbag, suitcase, chair, laptop)
-                    # cached every 5 frames — feeds BOTH false-positive filtering AND carried/unattended items!
-                    if (frame_id - self._distractor_frame) >= 5:
+                    # cached every 12 frames — static items rarely teleport and this boosts live FPS!
+                    if (frame_id - self._distractor_frame) >= 12:
                         self._distractor_frame = frame_id
                         fresh_d: List[Tuple[float, float, float, float, float]] = []
                         fresh_items: List[Tuple[int, Tuple[float, float, float, float], float]] = []
@@ -1079,6 +1081,36 @@ class DetectionService:
                                 session_id=session_id,
                             )
                         )
+            # Suppress split upper-body duplicate detections sharing the EXACT same head/top edge
+            # (e.g. #55 upper-body box sitting 99% inside #36 full-body box with IoU=0.43 < 0.45).
+            # Does NOT suppress distinct people standing behind another person (different top edge / cx).
+            if len(detections) > 1:
+                suppressed_idx = set()
+                for i in range(len(detections)):
+                    if i in suppressed_idx:
+                        continue
+                    a = detections[i]
+                    aa = (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1])
+                    for j in range(i + 1, len(detections)):
+                        if j in suppressed_idx:
+                            continue
+                        b = detections[j]
+                        ba = (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1])
+                        small, big, s_idx, b_idx = (a, b, i, j) if aa <= ba else (b, a, j, i)
+                        bw_big = max(big.bbox[2] - big.bbox[0], 1.0)
+                        bh_big = max(big.bbox[3] - big.bbox[1], 1.0)
+                        if (
+                            _containment(small.bbox, big.bbox) >= 0.80
+                            and abs(small.bbox[1] - big.bbox[1]) <= bh_big * 0.12
+                            and abs(small.center[0] - big.center[0]) <= bw_big * 0.25
+                        ):
+                            # Always keep the larger full-body box so IDs don't collapse to half-body splits
+                            suppressed_idx.add(s_idx)
+                            if s_idx == i:
+                                break
+                if suppressed_idx:
+                    detections = [d for idx, d in enumerate(detections) if idx not in suppressed_idx]
+
             # Prune smoothed cache for vanished tracks
             if len(self._smooth_boxes) > 200:
                 for k in list(self._smooth_boxes.keys()):

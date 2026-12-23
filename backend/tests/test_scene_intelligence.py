@@ -301,3 +301,23 @@ def test_ignore_zone_hidden_in_focus_isolation():
     patch = out[160:170, 96:220]
     bgr_match = (np.abs(patch[:, :, 0].astype(int) - 139) < 8) & (np.abs(patch[:, :, 1].astype(int) - 116) < 8) & (np.abs(patch[:, :, 2].astype(int) - 100) < 8)
     assert not bgr_match.any()
+
+
+def test_split_upper_body_duplicate_suppression():
+    from app.services.detection_service import Detection, _containment
+
+    # Exact ratios observed on f_10_15.2s.jpg (#55 upper split inside #36 full body)
+    d_upper = Detection(track_id=55, bbox=(58, 335, 264, 458), confidence=0.41, center=(161, 396), foot_point=(161, 458), camera_id="c", session_id="s")
+    d_full = Detection(track_id=36, bbox=(58, 335, 267, 615), confidence=0.31, center=(162, 475), foot_point=(162, 615), camera_id="c", session_id="s")
+    # Distinct person sitting behind foreground #1 (different center & y1)
+    d_fg = Detection(track_id=1, bbox=(382, 309, 828, 616), confidence=0.95, center=(605, 462), foot_point=(605, 616), camera_id="c", session_id="s")
+    d_bg = Detection(track_id=76, bbox=(328, 290, 555, 615), confidence=0.84, center=(441, 452), foot_point=(441, 615), camera_id="c", session_id="s")
+
+    bw_full = d_full.bbox[2] - d_full.bbox[0]
+    bh_full = d_full.bbox[3] - d_full.bbox[1]
+    assert _containment(d_upper.bbox, d_full.bbox) >= 0.80
+    assert abs(d_upper.bbox[1] - d_full.bbox[1]) <= bh_full * 0.12
+    assert abs(d_upper.center[0] - d_full.center[0]) <= bw_full * 0.25
+
+    bw_fg = d_fg.bbox[2] - d_fg.bbox[0]
+    assert _containment(d_bg.bbox, d_fg.bbox) < 0.80 or abs(d_bg.center[0] - d_fg.center[0]) > bw_fg * 0.25

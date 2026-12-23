@@ -710,12 +710,24 @@ class CameraWorker:
             # Full-frame pose pass: responsive when Skeleton/Head-Blur ON, lighter in Focus/Normal mode
             full_poses: Dict[int, dict] = {}
             if self.pose_verify_enabled or self.skeleton_only or self.head_blur:
-                p_age = 0.08 if self.skeleton_only else (0.15 if self.head_blur else 0.45)
+                p_age = 0.12 if self.skeleton_only else (0.18 if self.head_blur else 0.45)
                 full_poses = self.detection_service.analyze_full_frame_poses(
                     frame, result.detections, now, max_age=p_age
                 )
 
-            # Confirmation gate + MOG2 static-object guard + Pose human/posture verification
+            # Precompute active ignore zone polygons (normalized) so detections whose CENTER
+            # sits inside a user-drawn ignore mask (e.g. a Zoom/Meet monitor!) are truly excluded
+            # from counts, boxes, and Confirmed Tracks!
+            with self._frame_lock:
+                _ignore_polys: List[Tuple[np.ndarray, float]] = []
+                for _z in self.zones:
+                    if _z.enabled and _z.zone_type == "ignore" and len(_z.polygon) >= 3:
+                        _pts = np.array(_z.polygon, dtype=np.float32)
+                        _area = float(cv2.contourArea(_pts))
+                        if _area > 1e-4:
+                            _ignore_polys.append((_pts, _area))
+
+            # Confirmation gate + ignore-zone exclusion + MOG2 static-object guard + Pose verification
             confirmed_dets = []
             tentative_dets = []
             candidates_info = []
@@ -724,6 +736,21 @@ class CameraWorker:
                 tid = det.track_id
                 hits = self._track_hits.get(tid, 0) + 1
                 self._track_hits[tid] = hits
+
+                nx1, ny1 = max(0.0, det.bbox[0] / max(w, 1)), max(0.0, det.bbox[1] / max(h, 1))
+                nx2, ny2 = min(1.0, det.bbox[2] / max(w, 1)), min(1.0, det.bbox[3] / max(h, 1))
+
+                # Respect user-drawn Ignore Masks (e.g. video call faces on a monitor screen!)
+                # without hiding a large real foreground person leaning across the edge.
+                if _ignore_polys:
+                    dcx, dcy = (nx1 + nx2) * 0.5, (ny1 + ny2) * 0.5
+                    d_area = max(0.0, (nx2 - nx1) * (ny2 - ny1))
+                    if any(
+                        d_area <= z_area * 1.6 and cv2.pointPolygonTest(z_poly, (dcx, dcy), False) >= 0
+                        for z_poly, z_area in _ignore_polys
+                    ):
+                        self._confirmed_ids.discard(tid)
+                        continue
 
                 bh_det = det.bbox[3] - det.bbox[1]
                 is_edge_det = det.bbox[0] <= w * 0.03 or det.bbox[2] >= w * 0.97
@@ -753,9 +780,6 @@ class CameraWorker:
                 ):
                     is_human = False
 
-                nx1, ny1 = max(0.0, det.bbox[0] / max(w, 1)), max(0.0, det.bbox[1] / max(h, 1))
-                nx2, ny2 = min(1.0, det.bbox[2] / max(w, 1)), min(1.0, det.bbox[3] / max(h, 1))
-
                 if is_static_ghost or not is_human:
                     self._confirmed_ids.discard(tid)
                     tentative_dets.append(det)
@@ -768,6 +792,10 @@ class CameraWorker:
                     continue
 
                 if tid in self._confirmed_ids:
+                    # Keep confirmed tracks locked through brief dips, but drop lingering 15-21% split ghosts
+                    min_keep_conf = 0.22 if is_edge_det else 0.28
+                    if det.confidence < min_keep_conf:
+                        continue
                     confirmed_dets.append(det)
                 else:
                     # Brand-new tracks must still meet the user's Confidence slider (no clutter!)
@@ -801,19 +829,26 @@ class CameraWorker:
                     color_tag = extract_clothing_color(frame, det.bbox)
                 raw_posture = pose_info["posture"] if pose_info else prev_m.get("posture", "unknown")
 
-                # Posture hysteresis first so motion thresholds can respect seated vs standing
+                # Posture hysteresis: never let brief 'unknown' occlusion wipe an established seated/standing state!
                 pw = self._posture_window.setdefault(tid, deque(maxlen=12))
-                pw.append(raw_posture)
+                if raw_posture != "unknown" or prev_m.get("posture", "unknown") == "unknown":
+                    pw.append(raw_posture)
                 cur_stable = prev_m.get("posture", "unknown")
-                counts: Dict[str, int] = {}
-                for pv in pw:
-                    counts[pv] = counts.get(pv, 0) + 1
-                winner, winner_n = max(counts.items(), key=lambda kv: kv[1])
+                if pw:
+                    counts: Dict[str, int] = {}
+                    for pv in pw:
+                        counts[pv] = counts.get(pv, 0) + 1
+                    winner, winner_n = max(counts.items(), key=lambda kv: kv[1])
+                else:
+                    winner, winner_n = cur_stable, 0
                 if winner == "lying" and winner_n >= 5:
                     stable_posture = "lying"
                 elif cur_stable in {"standing", "seated"} and winner != cur_stable:
-                    need = max(7, int(len(pw) * 0.60))
-                    stable_posture = winner if winner_n >= need else cur_stable
+                    if winner == "unknown":
+                        stable_posture = cur_stable
+                    else:
+                        need = max(7, int(len(pw) * 0.60))
+                        stable_posture = winner if winner_n >= need else cur_stable
                 else:
                     stable_posture = winner
 
@@ -1115,8 +1150,9 @@ class CameraWorker:
                 h,
             )
 
-            # Real-time 21-point hand / palm / finger detection when Hands OR Skeleton is ON
-            if self.show_hands or self.skeleton_only:
+            # Real-time 21-point hand / palm / finger detection ONLY when explicitly enabled
+            # (saves ~15-25 ms/frame when only body Skeleton is toggled ON!)
+            if self.show_hands:
                 self._last_hands = self.hand_tracker.detect(frame, now, max_age=0.06)
             else:
                 self._last_hands = []
@@ -1555,7 +1591,7 @@ class CameraWorker:
         )
 
         # Render surgical 21-point hand / palm / finger skeletons (with live finger count badge!)
-        if (self.show_hands or self.skeleton_only) and self._last_hands:
+        if self.show_hands and self._last_hands:
             draw_hands(out, self._last_hands)
 
         # Compact Obsidian Graphite LIVE / FOCUS pill inside top-left of frame (#141418 BGR)

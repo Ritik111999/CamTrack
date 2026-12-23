@@ -848,10 +848,13 @@ export default function LiveMonitoring() {
                     <select
                       value={tuning.color_filter || "all"}
                       onChange={(e) => applyTuning({ color_filter: e.target.value })}
-                      className="text-[11px] px-2 py-1 rounded bg-elevated border border-border text-text capitalize focus:outline-none"
+                      className="text-[11px] px-2.5 py-1 rounded-md bg-card border border-border text-text capitalize focus:outline-none focus:border-primary/60 cursor-pointer"
+                      style={{ backgroundColor: "var(--vt-elevated)", color: "var(--vt-text)" }}
                     >
                       {CLOTHING_COLORS.map((col) => (
-                        <option key={col} value={col}>{col === "all" ? "All colors" : col}</option>
+                        <option key={col} value={col} style={{ backgroundColor: "var(--vt-card)", color: "var(--vt-text)" }}>
+                          {col === "all" ? "All colors" : col}
+                        </option>
                       ))}
                     </select>
                   </div>
