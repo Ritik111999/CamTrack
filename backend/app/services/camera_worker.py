@@ -770,6 +770,17 @@ class CameraWorker:
                 if tid in self._confirmed_ids:
                     confirmed_dets.append(det)
                 else:
+                    # Brand-new tracks must still meet the user's Confidence slider (no clutter!)
+                    # while already-confirmed tracks stay locked via ByteTrack's 0.15 second stage.
+                    if det.confidence < self.conf:
+                        tentative_dets.append(det)
+                        candidates_info.append({
+                            "track_id": tid,
+                            "confidence": round(det.confidence, 2),
+                            "reason": f"below_conf ({det.confidence:.0%}<{self.conf:.0%})",
+                            "bbox_norm": [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)],
+                        })
+                        continue
                     req = 2 if (det.confidence >= 0.78 or (pose_says_human and det.confidence >= 0.38)) else self.min_confirm_frames
                     if hits >= req:
                         self._confirmed_ids.add(tid)

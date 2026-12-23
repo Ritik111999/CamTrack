@@ -986,12 +986,17 @@ class DetectionService:
         try:
             with sem:
                 t0 = time.perf_counter()
+                # Feed low-conf detections (down to 0.15) into ByteTrack so its built-in
+                # two-stage association (track_high_thresh / track_low_thresh=0.15) actually
+                # keeps confirmed partial/edge people locked during momentary dips to 0.25-0.34,
+                # while new_track_thresh=0.38 still blocks clutter from spawning new IDs!
+                track_feed_conf = min(conf_val, 0.15)
                 outputs = self.model.track(
                     frame,
                     persist=True,
                     classes=[PERSON_CLASS_ID],
                     tracker=self.tracker,
-                    conf=conf_val,
+                    conf=track_feed_conf,
                     iou=self.iou,
                     imgsz=self.image_size,
                     device=self.device,
