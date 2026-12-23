@@ -150,6 +150,54 @@ function playAlertChime() {
   } catch {}
 }
 
+function TargetCropImg({
+  src,
+  alt,
+  lost,
+  sizeClass,
+}: {
+  src: string;
+  alt: string;
+  lost: boolean;
+  sizeClass: string;
+}) {
+  const [goodSrc, setGoodSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (lost && goodSrc) return;
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (active) setGoodSrc(src);
+    };
+    img.onerror = () => {
+      // Keep showing last valid snapshot instead of a broken image icon
+    };
+    img.src = src;
+    return () => {
+      active = false;
+    };
+  }, [src, lost, goodSrc]);
+
+  if (!goodSrc) {
+    return (
+      <div
+        className={`${sizeClass} rounded bg-elevated border border-border shrink-0 flex flex-col items-center justify-center text-muted gap-0.5`}
+        title={alt}
+      >
+        <Crosshair className="w-4 h-4 opacity-60" />
+        <span className="text-[8px] font-mono uppercase">{lost ? "lost" : "wait"}</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      src={goodSrc}
+      alt={alt}
+      className={`${sizeClass} object-contain rounded bg-black border border-border shrink-0 ${lost ? "opacity-55 grayscale" : ""}`}
+    />
+  );
+}
+
 function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
@@ -751,10 +799,11 @@ export default function LiveMonitoring() {
                               </div>
                             </div>
                             <div className="p-2 flex gap-2 items-center">
-                              <img
+                              <TargetCropImg
                                 src={cameraService.cropUrl(focusedCam.id, tid, cropTick)}
                                 alt={`Target #${tid}`}
-                                className={`${tuning.tracked_ids.length === 1 ? "w-24 h-24" : "w-16 h-16"} object-contain rounded bg-black border border-border shrink-0`}
+                                lost={info?.status === "lost"}
+                                sizeClass={tuning.tracked_ids.length === 1 ? "w-24 h-24" : "w-16 h-16"}
                               />
                               <div className="flex-1 min-w-0 grid grid-cols-2 gap-1 text-[10px] font-mono">
                                 <div className="bg-elevated/90 px-1.5 py-1 rounded border border-border">
