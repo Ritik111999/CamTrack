@@ -1,0 +1,15 @@
+# VisionTrack AI — Tuned BoT-SORT Configuration
+# Adds Global Motion Compensation (GMC) on top of ByteTrack association
+# for stronger track stability and fewer ID switches during camera jitter or crowding.
+
+tracker_type: botsort
+track_high_thresh: 0.42
+track_low_thresh: 0.15
+new_track_thresh: 0.50
+track_buffer: 150          # ~10s @ 15fps retention for temporary occlusion
+match_thresh: 0.85
+proximity_thresh: 0.5
+appearance_thresh: 0.25
+with_reid: False           # Keep False for CPU/laptop real-time speed; GMC still active
+gmc_method: sparseOptFlow
+fuse_score: True
