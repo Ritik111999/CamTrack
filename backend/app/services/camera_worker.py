@@ -439,6 +439,8 @@ class CameraWorker:
             self.auto_clip_on_alert = bool(auto_clip_on_alert)
         if color_filter is not None:
             self.color_filter = str(color_filter).lower()
+        if tracked_ids is not None or highlight_track_id != -999 or focus_only is not None or focus_style is not None:
+            self._emit_detection_update(time.time())
         return self.get_tuning()
 
     def _emit_cooldown_alert(self, key: str, alert_type: str, severity: str, message: str, now: float, cooldown: float = 45.0) -> None:
@@ -705,11 +707,10 @@ class CameraWorker:
                 fps_window_start = now
                 fps_window_frames = 0
 
-            # Full-frame pose pass: runs EVERY frame (max_age=0.0) when Skeleton overlay is ON
-            # so arm/head/torso motion tracks live with zero lag!
+            # Full-frame pose pass: responsive when Skeleton/Head-Blur ON, lighter in Focus/Normal mode
             full_poses: Dict[int, dict] = {}
             if self.pose_verify_enabled or self.skeleton_only or self.head_blur:
-                p_age = 0.08 if self.skeleton_only else (0.15 if self.head_blur else 1.0)
+                p_age = 0.08 if self.skeleton_only else (0.15 if self.head_blur else 0.45)
                 full_poses = self.detection_service.analyze_full_frame_poses(
                     frame, result.detections, now, max_age=p_age
                 )
@@ -725,19 +726,32 @@ class CameraWorker:
                 self._track_hits[tid] = hits
 
                 bh_det = det.bbox[3] - det.bbox[1]
-                # MOG2 check: only reject VERY low-conf large static blobs (never seated desk workers / peeking heads!)
+                is_edge_det = det.bbox[0] <= w * 0.03 or det.bbox[2] >= w * 0.97
+                pose_info = full_poses.get(tid) or self.detection_service.get_pose_attrs(tid)
+                pose_says_human = bool(pose_info and pose_info.get("is_human"))
+
+                # MOG2 check: only reject low-conf unverified large static blobs (never still seated/corner humans!)
                 is_static_ghost = (
-                    det.confidence < 0.48
-                    and bh_det > h * 0.12
+                    det.confidence < 0.46
+                    and bh_det > h * 0.14
+                    and not pose_says_human
+                    and not (is_edge_det and det.confidence >= 0.36)
                     and self.motion_guard.is_ready()
                     and self.motion_guard.motion_ratio(det.bbox, w, h) < 0.008
                     and tid not in self._confirmed_ids
                 )
-                pose_info = full_poses.get(tid) or self.detection_service.get_pose_attrs(tid)
                 is_human = True
-                # Pose rejection applies ONLY to low-conf large ambiguous blobs (never distant cubicle heads!)
-                if self.pose_verify_enabled and det.confidence < 0.56 and bh_det > h * 0.14:
-                    is_human = bool(pose_info["is_human"]) if pose_info else (tid in self._confirmed_ids)
+                # Pose rejection only drops detections where Pose actually ran & rejected them —
+                # never hard-reject a partially cropped edge/corner person just because pose missed a frame!
+                if (
+                    self.pose_verify_enabled
+                    and det.confidence < 0.50
+                    and bh_det > h * 0.14
+                    and not is_edge_det
+                    and pose_info is not None
+                    and not pose_says_human
+                ):
+                    is_human = False
 
                 nx1, ny1 = max(0.0, det.bbox[0] / max(w, 1)), max(0.0, det.bbox[1] / max(h, 1))
                 nx2, ny2 = min(1.0, det.bbox[2] / max(w, 1)), min(1.0, det.bbox[3] / max(h, 1))
@@ -756,7 +770,7 @@ class CameraWorker:
                 if tid in self._confirmed_ids:
                     confirmed_dets.append(det)
                 else:
-                    req = 2 if det.confidence >= 0.78 else self.min_confirm_frames
+                    req = 2 if (det.confidence >= 0.78 or (pose_says_human and det.confidence >= 0.38)) else self.min_confirm_frames
                     if hits >= req:
                         self._confirmed_ids.add(tid)
                         confirmed_dets.append(det)
@@ -775,55 +789,10 @@ class CameraWorker:
                 if not color_tag or (self._frame_id % 15 == 0):
                     color_tag = extract_clothing_color(frame, det.bbox)
                 raw_posture = pose_info["posture"] if pose_info else prev_m.get("posture", "unknown")
-                # Anchor velocity at shoulder midpoint when available so waving a hand doesn't fake Walking!
-                anchor_x, anchor_y = det.center
-                pkps = (pose_info or {}).get("kps") or []
-                if len(pkps) >= 7 and pkps[5][2] > 0.50 and pkps[6][2] > 0.50:
-                    anchor_x = (pkps[5][0] + pkps[6][0]) * 0.5
-                    anchor_y = (pkps[5][1] + pkps[6][1]) * 0.5
-                ms = self._track_motion_state.get(tid)
-                bh_safe = max(det.bbox[3] - det.bbox[1], 40.0)
-                if ms is not None and (now - ms["ts"]) >= 0.05:
-                    dt_m = now - ms["ts"]
-                    inst_v = math.hypot(anchor_x - ms["cx"], anchor_y - ms["cy"]) / dt_m
-                    spd_m = 0.30 * inst_v + 0.70 * ms["spd"]
-                else:
-                    spd_m = 0.0
-                self._track_motion_state[tid] = {"cx": anchor_x, "cy": anchor_y, "ts": now, "spd": spd_m}
-                norm_spd = spd_m / bh_safe  # body heights per second
-                if norm_spd >= 0.60:
-                    motion_state = "running"
-                elif norm_spd >= 0.18:
-                    motion_state = "walking"
-                else:
-                    motion_state = "still"
 
-                # Anchor velocity at shoulder midpoint when available so waving a hand doesn't fake Walking!
-                anchor_x, anchor_y = det.center
-                pkps = (pose_info or {}).get("kps") or []
-                if len(pkps) >= 7 and pkps[5][2] > 0.50 and pkps[6][2] > 0.50:
-                    anchor_x = (pkps[5][0] + pkps[6][0]) * 0.5
-                    anchor_y = (pkps[5][1] + pkps[6][1]) * 0.5
-                ms = self._track_motion_state.get(tid)
-                bh_safe = max(det.bbox[3] - det.bbox[1], 40.0)
-                if ms is not None and (now - ms["ts"]) >= 0.05:
-                    dt_m = now - ms["ts"]
-                    inst_v = math.hypot(anchor_x - ms["cx"], anchor_y - ms["cy"]) / dt_m
-                    spd_m = 0.30 * inst_v + 0.70 * ms["spd"]
-                else:
-                    spd_m = 0.0
-                self._track_motion_state[tid] = {"cx": anchor_x, "cy": anchor_y, "ts": now, "spd": spd_m}
-                norm_spd = spd_m / bh_safe  # body heights per second
-                if norm_spd >= 0.60:
-                    motion_state = "running"
-                elif norm_spd >= 0.18:
-                    motion_state = "walking"
-                else:
-                    motion_state = "still"
-
+                # Posture hysteresis first so motion thresholds can respect seated vs standing
                 pw = self._posture_window.setdefault(tid, deque(maxlen=12))
                 pw.append(raw_posture)
-                # Strong hysteresis: require >=60% votes to change away from established standing/seated!
                 cur_stable = prev_m.get("posture", "unknown")
                 counts: Dict[str, int] = {}
                 for pv in pw:
@@ -836,11 +805,84 @@ class CameraWorker:
                     stable_posture = winner if winner_n >= need else cur_stable
                 else:
                     stable_posture = winner
+
+                # Stable anchor-consistent velocity (no teleport spikes when pose toggles on/off!)
+                pkps = (pose_info or {}).get("kps") or []
+                if len(pkps) >= 7 and pkps[5][2] > 0.50 and pkps[6][2] > 0.50:
+                    anchor_x = (pkps[5][0] + pkps[6][0]) * 0.5
+                    anchor_y = (pkps[5][1] + pkps[6][1]) * 0.5
+                    anchor_kind = "shoulders"
+                else:
+                    anchor_x, anchor_y = det.center
+                    anchor_kind = "center"
+
+                bh_safe = max(det.bbox[3] - det.bbox[1], 40.0)
+                is_closeup = bh_safe >= h * 0.45 and det.bbox[3] >= h * 0.90
+                ms = self._track_motion_state.get(tid)
+                if ms is not None and ms.get("kind") == anchor_kind:
+                    dt_m = now - ms["ts"]
+                    if dt_m >= 0.08:
+                        vx_raw = (anchor_x - ms["cx"]) / dt_m
+                        vy_raw = (anchor_y - ms["cy"]) / dt_m
+                        inst_v = math.hypot(vx_raw, vy_raw)
+                        # Reject extreme single-frame outliers (bbox swaps / re-ID glitches)
+                        if inst_v > bh_safe * 2.5:
+                            spd_m = ms["spd"] * 0.5
+                            vel_m = (0.0, 0.0)
+                        else:
+                            deadband = max(18.0, bh_safe * (0.14 if (is_closeup or stable_posture == "seated") else 0.08))
+                            if inst_v < deadband:
+                                spd_m = ms["spd"] * 0.35
+                                vel_m = (0.0, 0.0)
+                            else:
+                                spd_m = 0.28 * inst_v + 0.72 * ms["spd"]
+                                vel_m = (
+                                    0.28 * vx_raw + 0.72 * ms.get("vel", (0.0, 0.0))[0],
+                                    0.28 * vy_raw + 0.72 * ms.get("vel", (0.0, 0.0))[1],
+                                )
+                    else:
+                        spd_m = ms["spd"]
+                        vel_m = ms.get("vel", (0.0, 0.0))
+                    # Track ~1s net displacement so swaying in place never reads as Walking/Running!
+                    orig_x, orig_y, orig_ts = ms.get("ox", anchor_x), ms.get("oy", anchor_y), ms.get("ots", now)
+                    if (now - orig_ts) > 1.2:
+                        orig_x, orig_y, orig_ts = anchor_x, anchor_y, now
+                    net_disp = math.hypot(anchor_x - orig_x, anchor_y - orig_y)
+                else:
+                    # First sample or anchor source switched -> cleanly reset without a fake velocity spike
+                    spd_m = 0.0
+                    vel_m = (0.0, 0.0)
+                    orig_x, orig_y, orig_ts = anchor_x, anchor_y, now
+                    net_disp = 0.0
+
+                self._track_motion_state[tid] = {
+                    "cx": anchor_x, "cy": anchor_y, "ts": now, "spd": spd_m,
+                    "vel": vel_m, "kind": anchor_kind,
+                    "ox": orig_x, "oy": orig_y, "ots": orig_ts,
+                }
+                norm_spd = spd_m / bh_safe  # body heights per second
+                min_disp_walk = bh_safe * (0.20 if (is_closeup or stable_posture == "seated") else 0.10)
+                if stable_posture == "seated" or is_closeup:
+                    if norm_spd >= 0.45 and net_disp >= min_disp_walk:
+                        motion_state = "walking"
+                    else:
+                        motion_state = "still"
+                else:
+                    if norm_spd >= 0.75 and net_disp >= min_disp_walk:
+                        motion_state = "running"
+                    elif norm_spd >= 0.22 and net_disp >= min_disp_walk:
+                        motion_state = "walking"
+                    else:
+                        motion_state = "still"
+                if motion_state == "still":
+                    spd_m = 0.0 if spd_m < 18.0 else spd_m * 0.5
+                    vel_m = (0.0, 0.0)
                 meta = {
                     "color": color_tag,
                     "posture": stable_posture,
                     "motion_state": motion_state,
                     "speed_px_s": round(spd_m, 1),
+                    "vel": vel_m,
                     "hands_up": bool(pose_info["hands_up"]) if pose_info else False,
                     "fall": bool(pose_info["fall"]) if pose_info else False,
                     "kps": pose_info["kps"] if pose_info else prev_m.get("kps", []),
@@ -969,23 +1011,17 @@ class CameraWorker:
                 tgt = det_by_id.get(aid)
                 if tgt is not None:
                     active_target_ids.add(aid)
-                    # Torso-anchored speed: waving/raising a hand never fakes 'Moving'!
+                    # Reuse the exact spike-filtered, anchor-consistent velocity from _track_motion_state
+                    # so Target card, overlay badge, and amber arrow ALWAYS agree identically!
+                    tm = track_meta.get(aid, {})
                     m_info = self._track_motion_state.get(aid)
                     cx, cy = (m_info["cx"], m_info["cy"]) if m_info else tgt.center
-                    if st["last_pos"] is not None and st["last_seen"] is not None:
-                        dt = max(now - st["last_seen"], 0.05)
-                        vx_raw = (cx - st["last_pos"][0]) / dt
-                        vy_raw = (cy - st["last_pos"][1]) / dt
-                        inst_spd = math.hypot(vx_raw, vy_raw)
-                        if inst_spd < 18.0:
-                            st["speed_px_s"] = round(0.30 * st["speed_px_s"], 1)
-                            st["vel"] = (0.0, 0.0)
-                        else:
-                            st["speed_px_s"] = round(0.35 * inst_spd + 0.65 * st["speed_px_s"], 1)
-                            st["vel"] = (
-                                0.35 * vx_raw + 0.65 * st["vel"][0],
-                                0.35 * vy_raw + 0.65 * st["vel"][1],
-                            )
+                    if tm.get("motion_state") in {"walking", "running"}:
+                        st["speed_px_s"] = round(float(tm.get("speed_px_s", 0.0)), 1)
+                        st["vel"] = tuple(tm.get("vel", (0.0, 0.0)))
+                    else:
+                        st["speed_px_s"] = 0.0
+                        st["vel"] = (0.0, 0.0)
                     st["last_pos"] = (cx, cy)
                     st["last_area"] = max((tgt.bbox[2] - tgt.bbox[0]) * (tgt.bbox[3] - tgt.bbox[1]), 1.0)
                     if st.get("sig_hist") is None or self._frame_id % 10 == 0:
@@ -1416,12 +1452,17 @@ class CameraWorker:
                 cm_f = color_map[mask].astype(np.float32)
                 out[mask] = (out_f * (1.0 - alpha) + cm_f * alpha).astype(np.uint8)
 
-        # Polygon zones
+        # Polygon zones (hide 'ignore' mask outlines during silhouette Focus Isolation so targets stay clean)
         if self.show_zones:
+            in_focus_iso = bool(self.focus_only and self.tracked_ids and self.focus_style in {"spotlight", "cutout", "blur_others"})
             overlay = out.copy()
+            any_zone_drawn = False
             for zone in self.zones:
                 if not zone.enabled or len(zone.polygon) < 3:
                     continue
+                if in_focus_iso and zone.zone_type == "ignore":
+                    continue
+                any_zone_drawn = True
                 pts = np.array(
                     [[int(x * w), int(y * h)] for x, y in zone.polygon], dtype=np.int32
                 )
@@ -1434,7 +1475,8 @@ class CameraWorker:
                     out, label, (int(pts[0][0]) + 4, max(int(pts[0][1]) - 8, 18)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, bgr, 2,
                 )
-            cv2.addWeighted(overlay, 0.16, out, 0.84, 0, out)
+            if any_zone_drawn:
+                cv2.addWeighted(overlay, 0.16, out, 0.84, 0, out)
 
         # Virtual counting lines with directional arrows
         if self.show_lines:

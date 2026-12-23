@@ -189,3 +189,65 @@ def test_proximity_and_loitering():
     assert lt.update(1, (100, 100), 1000, 600, now=0.0) == 0.0
     assert lt.update(1, (105, 102), 1000, 600, now=12.0) >= 12.0
     assert lt.update(1, (500, 400), 1000, 600, now=13.0) == 0.0
+
+
+def test_tracker_thresholds_support_edge_people():
+    import os
+    import yaml
+
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for name in ("visiontrack_bytetrack.yaml", "visiontrack_botsort.yaml"):
+        with open(os.path.join(backend_dir, name), "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        assert cfg["track_high_thresh"] <= 0.36
+        assert cfg["new_track_thresh"] <= 0.40
+
+
+def test_badge_collision_avoidance_and_anchor_reset():
+    import numpy as np
+    from app.services.detection_service import Detection, DetectionService
+
+    ds = DetectionService()
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    d1 = Detection(track_id=1, bbox=(180, 160, 420, 470), confidence=0.93, center=(300, 315), foot_point=(300, 470), camera_id="c", session_id="s")
+    d2 = Detection(track_id=77, bbox=(185, 162, 290, 300), confidence=0.68, center=(237, 231), foot_point=(237, 300), camera_id="c", session_id="s")
+    out = ds.draw_overlay(frame, [d1, d2], dwell_times={1: 49.0, 77: 10.0})
+    # Both badges must render without overlapping crashes; verify non-black pixels appear in at least 2 distinct rows
+    gray = out.max(axis=2)
+    row_has_badge = (gray > 20).sum(axis=1) > 40
+    # Find separate horizontal badge bands (should be >= 2 distinct vertical groups)
+    bands = 0
+    in_band = False
+    for val in row_has_badge:
+        if val and not in_band:
+            bands += 1
+            in_band = True
+        elif not val:
+            in_band = False
+    assert bands >= 2
+
+
+def test_ignore_zone_hidden_in_focus_isolation():
+    import numpy as np
+    from app.services.camera_worker import CameraWorker, ZoneConfig
+    from app.services.detection_service import Detection
+
+    worker = CameraWorker(camera_id="c", source="0")
+    worker.zones = [
+        ZoneConfig(
+            id="z-ignore", name="Quick Ignore", zone_type="ignore", color="#64748B",
+            polygon=[(0.15, 0.45), (0.35, 0.45), (0.35, 0.65), (0.15, 0.65)],
+        )
+    ]
+    worker.tracked_ids = [1]
+    worker.focus_only = True
+    worker.focus_style = "spotlight"
+    frame = np.full((360, 640, 3), 120, dtype=np.uint8)
+    # Stub seg model to avoid loading weights in unit test
+    worker.detection_service._ensure_seg_model = lambda: None
+    det = Detection(track_id=1, bbox=(150, 120, 420, 355), confidence=0.95, center=(285, 237), foot_point=(285, 355), camera_id="c", session_id="s")
+    out = worker._draw_overlays(frame, [det], now=10.0)
+    # Should NOT contain the gray #64748B (BGR 139,116,100) outline inside the target's face box
+    patch = out[160:170, 96:220]
+    bgr_match = (np.abs(patch[:, :, 0].astype(int) - 139) < 8) & (np.abs(patch[:, :, 1].astype(int) - 116) < 8) & (np.abs(patch[:, :, 2].astype(int) - 100) < 8)
+    assert not bgr_match.any()

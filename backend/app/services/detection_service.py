@@ -583,7 +583,8 @@ class DetectionService:
 
         mask_u8 = np.zeros((h, w), dtype=np.uint8)
         matched_targets = set()
-        for ai, (kind, idx, _) in enumerate(all_boxes):
+        matched_target_boxes: List[Tuple[float, float, float, float]] = []
+        for ai, (kind, idx, abox) in enumerate(all_boxes):
             if kind != "t":
                 continue
             mi = assigned_mask.get(ai)
@@ -593,25 +594,33 @@ class DetectionService:
             if poly is not None and len(poly) >= 3:
                 cv2.fillPoly(mask_u8, [poly.astype(np.int32)], 255)
                 matched_targets.add(idx)
+                matched_target_boxes.append(abox)
 
         # Gently dilate so raised hands / hair / shoulders never get clipped
         mask_u8 = cv2.dilate(mask_u8, self._seg_kernel, iterations=1)
 
-        # Reuse previous silhouette inside bbox for any momentarily missed target (no jarring rect flash!)
-        prev_mask = self._seg_cache_mask if (self._seg_cache_mask is not None and self._seg_cache_mask.shape == (h, w)) else None
+        # Only reuse previous silhouette when the SAME target set is active and NOT heavily
+        # overlapped by another matched target — never paint a jarring bright rectangle flash!
+        same_targets = self._seg_cache_key == t_key
+        prev_mask = (
+            self._seg_cache_mask
+            if (same_targets and self._seg_cache_mask is not None and self._seg_cache_mask.shape == (h, w))
+            else None
+        )
         for i, det in enumerate(target_dets):
-            if i not in matched_targets:
+            if i not in matched_targets and prev_mask is not None:
+                if any(_iou(det.bbox, mb) >= 0.35 for mb in matched_target_boxes):
+                    continue
                 tx1, ty1 = max(0, int(det.bbox[0])), max(0, int(det.bbox[1]))
                 tx2, ty2 = min(w, int(det.bbox[2])), min(h, int(det.bbox[3]))
-                if tx2 > tx1 and ty2 > ty1:
-                    if prev_mask is not None and prev_mask[ty1:ty2, tx1:tx2].any():
-                        mask_u8[ty1:ty2, tx1:tx2] = np.maximum(mask_u8[ty1:ty2, tx1:tx2], prev_mask[ty1:ty2, tx1:tx2])
-                    else:
-                        cv2.rectangle(mask_u8, (tx1, ty1), (tx2, ty2), 255, -1)
+                if tx2 > tx1 and ty2 > ty1 and prev_mask[ty1:ty2, tx1:tx2].any():
+                    mask_u8[ty1:ty2, tx1:tx2] = np.maximum(
+                        mask_u8[ty1:ty2, tx1:tx2], prev_mask[ty1:ty2, tx1:tx2]
+                    )
 
         # Fast C++ SIMD temporal smoothing eliminates frame-to-frame silhouette flicker!
-        if prev_mask is not None and self._seg_cache_key == t_key:
-            blended = cv2.addWeighted(prev_mask, 0.38, mask_u8, 0.62, 0)
+        if prev_mask is not None:
+            blended = cv2.addWeighted(prev_mask, 0.35, mask_u8, 0.65, 0)
             _, mask_u8 = cv2.threshold(blended, 110, 255, cv2.THRESH_BINARY)
 
         self._seg_cache_mask = mask_u8
@@ -634,7 +643,7 @@ class DetectionService:
             self._full_pose_ts = now
             fresh: List[dict] = []
             try:
-                res = pose.predict(frame, imgsz=416, device="cpu", conf=0.25, verbose=False)[0]
+                res = pose.predict(frame, imgsz=480, device="cpu", conf=0.22, verbose=False)[0]
                 if res.boxes is not None and res.keypoints is not None and res.keypoints.conf is not None:
                     bxy = res.boxes.xyxy.cpu().numpy()
                     kxy = res.keypoints.xy.cpu().numpy()
@@ -653,7 +662,7 @@ class DetectionService:
         for di, det in enumerate(detections):
             for pi, p in enumerate(self._full_pose_cache):
                 score = _iou(det.bbox, p["bbox"])
-                if score >= 0.42:
+                if score >= 0.35:
                     pairs.append((score, di, pi))
         pairs.sort(reverse=True)
 
@@ -1131,7 +1140,9 @@ class DetectionService:
                 elif focus_style == "spotlight":
                     out = (orig_frame >> 2)  # Ultra-fast 25% dim shift (zero float32 alloc!)
                 elif focus_style == "blur_others":
-                    out = cv2.GaussianBlur(orig_frame, (35, 35), 20)
+                    small = cv2.resize(orig_frame, (max(1, w // 2), max(1, h // 2)))
+                    small = cv2.GaussianBlur(small, (23, 23), 12)
+                    out = cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
                 cv2.copyTo(orig_frame, mask_u8, out)
             else:
                 if focus_style == "spotlight":
@@ -1360,22 +1371,29 @@ class DetectionService:
             if by1 < 4:
                 by1 = max(4, int(det.bbox[1]) + 4)
 
-            # Smart vertical/horizontal nudge to eliminate overlapping badges
-            rect = (bx1, by1, bx1 + bw, by1 + bh)
-            attempts = 0
-            while any(_rects_overlap(rect, p) for p in placed_badges) and attempts < 8:
-                attempts += 1
-                if attempts % 2 == 1 and rect[1] - bh - 3 >= 4:
-                    ny = rect[1] - bh - 3
-                    rect = (rect[0], ny, rect[0] + bw, ny + bh)
-                elif rect[3] + bh + 3 < h - 4:
-                    ny = rect[3] + 3
-                    rect = (rect[0], ny, rect[0] + bw, ny + bh)
-                elif rect[2] + bw + 4 < w - 4:
-                    nx = rect[2] + 4
-                    rect = (nx, by1, nx + bw, by1 + bh)
-                else:
-                    break
+            # Monotonic non-overlapping badge placement (prevents oscillation/stacking!)
+            orig_rect = (bx1, by1, bx1 + bw, by1 + bh)
+            rect = orig_rect
+            if any(_rects_overlap(rect, p) for p in placed_badges):
+                candidates: List[Tuple[int, int, int, int]] = []
+                for step in range(1, 5):
+                    uy = by1 - step * (bh + 4)
+                    if uy >= 4:
+                        candidates.append((bx1, uy, bx1 + bw, uy + bh))
+                    dy_cand = by1 + step * (bh + 4)
+                    if dy_cand + bh <= h - 4:
+                        candidates.append((bx1, dy_cand, bx1 + bw, dy_cand + bh))
+                below_y = min(h - bh - 4, int(det.bbox[3]) + 4)
+                if below_y >= 4:
+                    candidates.append((bx1, below_y, bx1 + bw, below_y + bh))
+                for shift in (bw + 6, -(bw + 6)):
+                    sx = max(2, min(w - bw - 2, bx1 + shift))
+                    if sx != bx1:
+                        candidates.append((sx, by1, sx + bw, by1 + bh))
+                for cand in candidates:
+                    if not any(_rects_overlap(cand, p) for p in placed_badges):
+                        rect = cand
+                        break
 
             placed_badges.append(rect)
             color = self._color_for_track(det.track_id)
