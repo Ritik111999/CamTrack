@@ -177,6 +177,56 @@ def test_hand_finger_count():
     n_f, _, g_f = _count_fingers(lm_fist, "Right")
     assert n_f == 0 and g_f == "Fist"
 
+    # Upright open palm (exact ratio seen in live webcam f_01 where thumb rises straight up)
+    # wrist=(0.50,0.80), mid_mcp=(0.49,0.50) -> ps=0.30, thumb diff_17 ~0.087*ps
+    lm_up = list(lm_open)
+    lm_up[0] = (0.50, 0.80)
+    lm_up[1] = (0.40, 0.73); lm_up[2] = (0.34, 0.66); lm_up[3] = (0.32, 0.60); lm_up[4] = (0.29, 0.55)
+    lm_up[5] = (0.43, 0.53); lm_up[9] = (0.49, 0.50); lm_up[13] = (0.55, 0.52); lm_up[17] = (0.60, 0.58)
+    n_u, tips_u, g_u = _count_fingers(lm_up, "Left")
+    assert n_u == 5 and g_u == "Open Palm" and 4 in tips_u
+
+    # Peace sign with tucked thumb MUST count 2/5, NOT 3/5
+    lm_peace = list(lm_open)
+    lm_peace[4] = (0.50, 0.60)  # tucked inward across palm
+    lm_peace[16] = (0.56, 0.58)
+    lm_peace[20] = (0.62, 0.61)
+    n_p, tips_p, g_p = _count_fingers(lm_peace, "Right")
+    assert n_p == 2 and g_p == "Peace" and 4 not in tips_p
+
+
+def test_hand_deduplication_and_complexity():
+    from app.services.hand_tracker import HandResult, HandTracker, _deduplicate_hands
+
+    h_hi = HandResult(bbox=(100, 100, 220, 280), score=0.95, fingers_up=2, gesture="Peace")
+    h_dup = HandResult(bbox=(108, 112, 218, 275), score=0.72, fingers_up=2, gesture="Peace")
+    h_other = HandResult(bbox=(420, 105, 540, 285), score=0.91, fingers_up=5, gesture="Open Palm")
+    kept = _deduplicate_hands([
+        (h_dup, (163, 190), 90.0),
+        (h_hi, (160, 185), 95.0),
+        (h_other, (480, 190), 92.0),
+    ])
+    assert len(kept) == 2
+    assert kept[0][0].score == 0.95
+    assert kept[1][0].score == 0.91
+
+    ht = HandTracker()
+    assert ht.model_complexity == 1
+
+    # 16:9 aspect-ratio regression test (1280x720 webcam MUST NOT shrink horizontal thumb!)
+    from app.services.hand_tracker import _count_fingers
+    base_px = [
+        (200, 260), (170, 240), (150, 215), (140, 195), (132, 178),
+        (175, 175), (168, 138), (163, 112), (160, 90),
+        (198, 168), (198, 128), (198, 100), (198, 76),
+        (220, 174), (225, 136), (228, 110), (230, 88),
+        (240, 190), (248, 160), (254, 138), (260, 120),
+    ]
+    lm_16_9 = [(x / 640.0, y / 360.0) for x, y in base_px]
+    # Without aspect correction on 16:9, horizontal thumb collapses; with aspect=640/360 it is 5/5!
+    n_iso, tips_iso, g_iso = _count_fingers(lm_16_9, "Right", aspect=640.0 / 360.0)
+    assert n_iso == 5 and g_iso == "Open Palm" and 4 in tips_iso
+
 
 def test_proximity_and_loitering():
     d1 = SimpleNamespace(track_id=1, foot_point=(100, 100))
