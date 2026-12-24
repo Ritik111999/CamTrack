@@ -1567,10 +1567,10 @@ class CameraWorker:
                 if crossing.direction in {"entry", "exit"}:
                     if crossing.direction == "entry":
                         self.entries_count += 1
-                        self.action_narrator.push_event(f"Person #{det.track_id} entered through {line.name}!", "door", crossing.timestamp, det.track_id, cooldown=2.0)
+                        self.action_narrator.push_event(f"#{det.track_id} sneaked in through {line.name}! Welcome, suspect!", "door", crossing.timestamp, det.track_id, cooldown=2.0)
                     else:
                         self.exits_count += 1
-                        self.action_narrator.push_event(f"Person #{det.track_id} exited through {line.name}!", "door", crossing.timestamp, det.track_id, cooldown=2.0)
+                        self.action_narrator.push_event(f"#{det.track_id} escaped via {line.name}! Freedom!", "door", crossing.timestamp, det.track_id, cooldown=2.0)
                     self.queue_metrics.mark_served(det.track_id, crossing.timestamp)
                     tg_ev = self.tailgate_detector.check(line.id, line.name, det.track_id, crossing.direction, crossing.timestamp)
                     if tg_ev:

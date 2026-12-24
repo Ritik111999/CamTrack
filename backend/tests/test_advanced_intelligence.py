@@ -124,14 +124,14 @@ def test_hand_sign_english_translator_and_combos():
     lm[2] = (0.5, 0.6)
     lm[4] = (0.5, 0.35)
     g, eng = classify_hand_sign_english(lm, [4], "Thumb")
-    assert g == "Thumbs Up" and "Awesome" in eng
+    assert g == "Thumbs Up" and "bare minimum" in eng.lower()
 
     lm[4] = (0.5, 0.85)
     g2, eng2 = classify_hand_sign_english(lm, [4], "Thumb")
-    assert g2 == "Thumbs Down" and "Nope" in eng2
+    assert g2 == "Thumbs Down" and "hater" in eng2.lower()
 
     g3, eng3 = classify_hand_sign_english(lm, [4, 8, 20], "3 Fingers")
-    assert g3 == "I Love You" and eng3 == "I love you!"
+    assert g3 == "I Love You" and "ai" in eng3.lower()
 
     # Two-hand Double Peace combo
     h1 = HandResult(landmarks=[(100, 150)] * 21, gesture="Peace", fingers_up=2)
@@ -152,7 +152,7 @@ def test_funny_hand_signs_and_action_narrator():
     # Middle Finger & Double Middle
     lm = [(0.5, 0.5)] * 21
     g, eng = classify_hand_sign_english(lm, [12], "1 Fingers")
-    assert g == "Middle Finger" and "middle finger" in eng.lower()
+    assert g == "Middle Finger" and "wi-fi" in eng.lower()
 
     h1 = HandResult(landmarks=[(100, 150)] * 21, gesture="Middle Finger", fingers_up=1)
     h2 = HandResult(landmarks=[(320, 150)] * 21, gesture="Middle Finger", fingers_up=1)
@@ -164,7 +164,7 @@ def test_funny_hand_signs_and_action_narrator():
     lm_l[4] = (0.28, 0.58)
     lm_l[5] = (0.48, 0.50); lm_l[8] = (0.48, 0.22)
     gl, engl = classify_hand_sign_english(lm_l, [4, 8], "2 Fingers")
-    assert gl == "Loser L" and "Take the L" in engl
+    assert gl == "Loser L" and "take the l" in engl.lower()
 
     # Chef's Kiss (all 5 fingertips bunched high above wrist)
     lm_ck = [(0.5, 0.85)] * 21
@@ -172,7 +172,7 @@ def test_funny_hand_signs_and_action_narrator():
         lm_ck[tip] = (0.50, 0.22)
     lm_ck[9] = (0.50, 0.50)
     gc, engc = classify_hand_sign_english(lm_ck, [4, 8, 12, 16, 20], "Open Palm")
-    assert gc == "Chef's Kiss" and "Magnifico" in engc
+    assert gc == "Chef's Kiss" and "nonsense" in engc.lower()
 
     # ActionNarrator: sitting on chair with laptop + transition to standing + door heading!
     an = ActionNarrator()

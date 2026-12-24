@@ -68,8 +68,8 @@ class ActionNarrator:
         if l_up and r_up:
             # Check Mind Blown / Cheering / Stretching
             if nose[2] > 0.35 and abs(l_wr[0] - nose[0]) < sh_w * 0.85 and abs(r_wr[0] - nose[0]) < sh_w * 0.85 and abs(l_wr[1] - nose[1]) < sh_w * 0.55:
-                return "mind_blown", "Mind blown! Whoa!"
-            return "arms_up", "Stretching / cheering with both arms up!"
+                return "mind_blown", "One single brain cell just exploded!"
+            return "arms_up", "Stretching like you actually worked hard!"
 
         # Check Facepalm / Thinking / Phone-to-ear pose
         if nose[2] > 0.40:
@@ -78,26 +78,26 @@ class ActionNarrator:
                     continue
                 d_nose = math.hypot(wr[0] - nose[0], wr[1] - nose[1])
                 if d_nose < sh_w * 0.32:
-                    return "facepalm", "Doing a facepalm!"
+                    return "facepalm", "Instant regret! Classic facepalm!"
                 if wr[1] > nose[1] + sh_w * 0.08 and wr[1] < sh_y - sh_w * 0.05 and abs(wr[0] - nose[0]) < sh_w * 0.40:
-                    return "thinking", "Deep in thought (chin pose)"
+                    return "thinking", "Acting like Einstein... zero thoughts found!"
             # Check Salute (wrist near forehead/temple)
             l_ear, r_ear = kps[3], kps[4]
             if l_wr[2] > 0.42 and l_ear[2] > 0.35 and math.hypot(l_wr[0] - l_ear[0], l_wr[1] - (l_ear[1] - sh_w * 0.25)) < sh_w * 0.32:
-                return "salute", "Saluting! Aye aye!"
+                return "salute", "Yes boss! Saluting the deadline!"
             if r_wr[2] > 0.42 and r_ear[2] > 0.35 and math.hypot(r_wr[0] - r_ear[0], r_wr[1] - (r_ear[1] - sh_w * 0.25)) < sh_w * 0.32:
-                return "salute", "Saluting! Aye aye!"
+                return "salute", "Yes boss! Saluting the deadline!"
 
         # Single hand raised high (waving / calling attention)
         if l_up or r_up:
-            return "wave_arm", "Raising hand / waving hello!"
+            return "wave_arm", "Hand up! Got an excuse ready?"
 
         # Check Hands on Hips ("Boss Pose")
         if len(kps) >= 13 and l_wr[2] > 0.35 and r_wr[2] > 0.35 and l_el[2] > 0.35 and r_el[2] > 0.35:
             el_spread = abs(r_el[0] - l_el[0])
             wr_spread = abs(r_wr[0] - l_wr[0])
             if el_spread > sh_w * 1.25 and wr_spread < el_spread * 0.85 and l_wr[1] > sh_y + sh_w * 0.45:
-                return "boss_pose", "Boss pose (hands on hips)!"
+                return "boss_pose", "Supervisor mode activated! Zero actual work!"
         return None
 
     def update(
@@ -144,13 +144,13 @@ class ActionNarrator:
                     if oname not in nearby_objs:
                         nearby_objs.append(oname)
 
-            # Posture transitions (fun instant callouts!)
+            # Posture transitions (hilarious instant roasts!)
             prev_p = self._prev_posture.get(tid)
             if prev_p == "seated" and posture == "standing":
-                self.push_event(f"Person #{tid} just stood up!", "transition", now, tid, cooldown=4.0)
+                self.push_event(f"Plot twist! #{tid} actually stood up! Miracle!", "transition", now, tid, cooldown=4.0)
             elif prev_p == "standing" and posture == "seated":
-                seat_obj = "on a chair" if "chair" in nearby_objs else ("on the couch" if "couch" in nearby_objs else "down")
-                self.push_event(f"Person #{tid} just sat {seat_obj}!", "transition", now, tid, cooldown=4.0)
+                seat_obj = "on the throne (chair)" if "chair" in nearby_objs else ("on the couch like royalty" if "couch" in nearby_objs else "back down... knees gave up")
+                self.push_event(f"#{tid} surrendered to gravity and sat {seat_obj}!", "transition", now, tid, cooldown=4.0)
             self._prev_posture[tid] = posture
 
             # Determine velocity vector over last ~0.8s
@@ -185,58 +185,58 @@ class ActionNarrator:
             kps = (pose_attrs_fn(tid) or {}).get("kps") or []
             pose_hit = self._pose_fun_action(kps, det.bbox)
 
-            # Compose crisp, engaging English description!
+            # Compose hilarious, trolling English roast narration!
             cat = "idle"
             if pose_hit is not None:
                 code, english = pose_hit
                 cat = "pose"
             elif posture == "lying":
-                code, english, cat = "lying", "Lying down / taking a power nap!", "pose"
+                code, english, cat = "lying", "System crash! Gone horizontal for a nap!", "pose"
             elif heading_door:
-                code, english, cat = "to_door", f"Walking toward {heading_door}", "door"
+                code, english, cat = "to_door", f"Escaping toward {heading_door}?! Run!", "door"
             elif spd > 85.0:
-                code, english, cat = "running", "Moving fast / jogging!", "move"
+                code, english, cat = "running", "Zoomies activated! Who's chasing you?!", "move"
             elif spd > 28.0:
                 if area_ratio > 1.10:
-                    code, english = "approaching", "Walking toward the camera"
+                    code, english = "approaching", "Uh oh, walking straight at the camera!"
                 elif area_ratio < 0.90:
-                    code, english = "walking_away", "Walking away"
+                    code, english = "walking_away", "Moonwalking out of responsibility!"
                 else:
-                    code, english = "walking", "Walking around"
+                    code, english = "walking", "Looking busy, going absolutely nowhere!"
                 cat = "move"
             elif posture == "seated":
                 if "laptop" in nearby_objs:
-                    code, english = "working", "Sitting & working on a laptop"
+                    code, english = "working", "Staring at laptop pretending to be productive!"
                 elif "phone" in nearby_objs:
-                    code, english = "phone", "Sitting & checking phone"
+                    code, english = "phone", "Caught doomscrolling on the phone!"
                 elif "cup" in nearby_objs or "bottle" in nearby_objs:
-                    code, english = "drinking", "Sitting & enjoying a drink"
+                    code, english = "drinking", "Fueling up on coffee instead of fixing bugs!"
                 elif "book" in nearby_objs:
-                    code, english = "reading", "Sitting & reading a book"
+                    code, english = "reading", "Pretending to read! Big brain energy!"
                 elif "chair" in nearby_objs:
-                    code, english = "on_chair", "Sitting on a chair"
+                    code, english = "on_chair", "Glued to that chair like a permanent statue!"
                 elif "couch" in nearby_objs:
-                    code, english = "on_couch", "Chilling on the couch"
+                    code, english = "on_couch", "Maximum couch potato mode unlocked!"
                 else:
-                    code, english = "seated", "Seated & chilling"
+                    code, english = "seated", "Parked safely in low-power mode!"
                 cat = "object" if nearby_objs else "idle"
             elif posture == "standing":
                 if "phone" in nearby_objs:
-                    code, english = "phone_stand", "Standing & checking phone"
+                    code, english = "phone_stand", "Standing around scrolling reels, classic!"
                 elif "cup" in nearby_objs or "bottle" in nearby_objs:
-                    code, english = "drink_stand", "Standing with a drink"
+                    code, english = "drink_stand", "Hydrating dramatically like a CEO!"
                 elif "backpack" in nearby_objs or "handbag" in nearby_objs:
-                    code, english = "carrying", f"Standing with a {nearby_objs[0]}"
+                    code, english = "carrying", f"Ready to vanish with that {nearby_objs[0]}!"
                 else:
-                    code, english = "standing", "Standing & hanging out"
+                    code, english = "standing", "Just standing there like a loading screen..."
                 cat = "object" if nearby_objs else "idle"
             else:
                 if "laptop" in nearby_objs:
-                    code, english, cat = "laptop", "Working near a laptop", "object"
+                    code, english, cat = "laptop", "Pretending to type super fast on that laptop!", "object"
                 elif "phone" in nearby_objs:
-                    code, english, cat = "phone", "Checking phone", "object"
+                    code, english, cat = "phone", "Phone spotted! Productivity left the chat!", "object"
                 else:
-                    code, english, cat = "present", "In view", "idle"
+                    code, english, cat = "present", "Detected! Acting totally innocent!", "idle"
 
             actions[tid] = {
                 "track_id": tid,
@@ -261,9 +261,9 @@ class ActionNarrator:
                     if math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < width * 0.14:
                         close_pairs += 1
                         if close_pairs == 1:
-                            self.push_event(f"#{a.track_id} & #{b.track_id} are hanging out close / chatting", "social", now, cooldown=18.0)
+                            self.push_event(f"#{a.track_id} & #{b.track_id} spotted gossiping instead of working!", "social", now, cooldown=18.0)
             if len(detections) >= 3 and close_pairs >= 2:
-                self.push_event(f"Group huddle ({len(detections)} people nearby)!", "social", now, cooldown=20.0)
+                self.push_event(f"Emergency meeting! {len(detections)} suspects huddled together!", "social", now, cooldown=20.0)
 
         # Merge active expressive hand sign straight into the narration feed!
         if hands:
