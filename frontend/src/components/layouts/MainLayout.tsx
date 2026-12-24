@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   AlertTriangle,
+  Aperture,
   BarChart3,
   Bell,
   Camera,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   FileText,
   Film,
   Flame,
@@ -15,7 +15,6 @@ import {
   LogOut,
   Monitor,
   Moon,
-  ScanEye,
   Settings as SettingsIcon,
   Square,
   Sun,
@@ -24,50 +23,39 @@ import { useAppStore } from "@/stores/useAppStore";
 import { useCameraEvents } from "@/hooks/useCameraEvents";
 import { alertService, authService } from "@/services/api";
 
-const navGroups = [
-  {
-    title: "Monitor",
-    items: [
-      { key: "dashboard", label: "Overview", icon: LayoutDashboard, path: "/" },
-      { key: "live", label: "Live Console", icon: Monitor, path: "/live" },
-      { key: "zones-lines", label: "Zones & Lines", icon: Square, path: "/zones-lines" },
-    ],
-  },
-  {
-    title: "Analyze",
-    items: [
-      { key: "people", label: "Activity Log", icon: Activity, path: "/people" },
-      { key: "heatmaps", label: "Heatmaps", icon: Flame, path: "/heatmaps" },
-      { key: "analytics", label: "Analytics", icon: BarChart3, path: "/analytics" },
-      { key: "reports", label: "Reports", icon: FileText, path: "/reports" },
-    ],
-  },
-  {
-    title: "System",
-    items: [
-      { key: "cameras", label: "Cameras", icon: Camera, path: "/cameras" },
-      { key: "alerts", label: "Alerts", icon: AlertTriangle, path: "/alerts" },
-      { key: "video-upload", label: "Video Lab", icon: Film, path: "/video-upload" },
-      { key: "settings", label: "Settings", icon: SettingsIcon, path: "/settings" },
-    ],
-  },
+const primaryNav = [
+  { key: "dashboard", label: "Overview", icon: LayoutDashboard, path: "/" },
+  { key: "live", label: "Live", icon: Monitor, path: "/live" },
+  { key: "zones-lines", label: "Zones", icon: Square, path: "/zones-lines" },
+  { key: "people", label: "Activity", icon: Activity, path: "/people" },
+  { key: "heatmaps", label: "Heatmaps", icon: Flame, path: "/heatmaps" },
+  { key: "analytics", label: "Analytics", icon: BarChart3, path: "/analytics" },
+  { key: "alerts", label: "Alerts", icon: AlertTriangle, path: "/alerts" },
 ];
 
-const allNav = navGroups.flatMap((g) => g.items);
+const moreNav = [
+  { key: "cameras", label: "Cameras", desc: "Webcams, RTSP & health", icon: Camera, path: "/cameras" },
+  { key: "reports", label: "Reports", desc: "CSV ledger exports", icon: FileText, path: "/reports" },
+  { key: "video-upload", label: "Video Lab", desc: "Offline clip analysis", icon: Film, path: "/video-upload" },
+  { key: "settings", label: "Settings", desc: "Hardware & privacy", icon: SettingsIcon, path: "/settings" },
+];
+
+const allNav = [...primaryNav, ...moreNav];
 
 export default function MainLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [collapsed, setCollapsed] = useState(true);
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    const saved = localStorage.getItem("vt_theme");
-    return saved === "light" ? "light" : "dark";
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const saved = localStorage.getItem("vt_theme_v2");
+    return saved === "dark" ? "dark" : "light";
   });
   const [nowText, setNowText] = useState(() =>
     new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
-  );
-  const [dateText] = useState(() =>
-    new Date().toLocaleDateString([], { weekday: "short", day: "2-digit", month: "short" })
   );
   const [activeAlerts, setActiveAlerts] = useState(0);
   const [userEmail, setUserEmail] = useState<string>("");
@@ -75,8 +63,17 @@ export default function MainLayout() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("vt_theme", theme);
+    localStorage.setItem("vt_theme_v2", theme);
   }, [theme]);
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
 
   const { connected } = useCameraEvents((evt) => {
     if (evt.type === "alert_created" || evt.type === "alert_resolved") {
@@ -110,8 +107,6 @@ export default function MainLayout() {
     alertService.list({ status: "active" }).then((r) => setActiveAlerts(r.data.length)).catch(() => {});
   }
 
-  const currentItem = allNav.find((n) => n.path === location.pathname) || allNav[0];
-
   function handleLogout() {
     authService.logout().catch(() => {});
     localStorage.removeItem("vt_token");
@@ -119,194 +114,185 @@ export default function MainLayout() {
     navigate("/login");
   }
 
-  return (
-    <div className="flex min-h-screen bg-bg text-text">
-      {/* Slim Grouped Command Rail */}
-      <aside
-        className={`fixed left-0 top-0 h-full border-r border-border bg-sidebar z-30 flex flex-col transition-all duration-200 ${
-          collapsed ? "w-[64px]" : "w-[224px]"
-        }`}
-      >
-        {/* Brand */}
-        <div className="h-14 px-3 flex items-center gap-2.5 border-b border-border shrink-0">
-          <Link
-            to="/"
-            className="w-9 h-9 rounded-xl bg-primary/15 border border-primary/40 flex items-center justify-center text-primary shrink-0"
-          >
-            <ScanEye className="w-4.5 h-4.5" />
-          </Link>
-          {!collapsed && (
-            <div className="leading-none overflow-hidden">
-              <div className="font-semibold text-sm tracking-tight text-text truncate">VisionTrack</div>
-              <div className="text-[10px] font-mono uppercase tracking-widest text-primary mt-1">Optics · AI</div>
-            </div>
-          )}
-        </div>
+  const activeMore = moreNav.find((n) => n.path === location.pathname);
 
-        {/* Grouped Navigation */}
-        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-          {navGroups.map((group) => (
-            <div key={group.title} className="space-y-0.5">
-              {!collapsed && (
-                <div className="px-2.5 pb-1 text-[10px] font-mono uppercase tracking-widest text-muted">
-                  {group.title}
-                </div>
-              )}
-              {group.items.map((item) => {
-                const active = location.pathname === item.path;
-                return (
-                  <Link
-                    key={item.key}
-                    to={item.path}
-                    title={collapsed ? item.label : undefined}
-                    className={`relative flex items-center gap-2.5 rounded-lg text-[13px] transition ${
-                      collapsed ? "justify-center p-2.5" : "px-2.5 py-2"
-                    } ${
-                      active
-                        ? "bg-elevated text-text font-medium"
-                        : "text-secondary hover:text-text hover:bg-elevated/60"
-                    }`}
-                  >
-                    {active && (
-                      <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary" />
-                    )}
-                    <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-primary" : ""}`} />
-                    {!collapsed && <span className="truncate">{item.label}</span>}
-                    {item.key === "alerts" && activeAlerts > 0 && (
-                      <span
-                        className={`${
-                          collapsed
-                            ? "absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-danger"
-                            : "ml-auto px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-md bg-danger/15 text-rose-400"
+  return (
+    <div className="min-h-screen bg-bg text-text flex flex-col">
+      {/* Floating Daylight Aperture Top Pill Navigation (NO left sidebar) */}
+      <div className="sticky top-0 z-30 px-3 sm:px-5 lg:px-7 pt-3 pb-2 bg-bg/85 backdrop-blur-md">
+        <header className="max-w-[1600px] mx-auto h-14 px-3.5 sm:px-4 rounded-2xl bg-card/95 border border-border shadow-card flex items-center justify-between gap-3">
+          {/* Brand Wordmark */}
+          <Link to="/" className="flex items-center gap-2.5 shrink-0 group">
+            <div className="w-8 h-8 rounded-full bg-ink text-white flex items-center justify-center relative shadow-sm">
+              <Aperture className="w-4 h-4" />
+              <span className="w-2 h-2 rounded-full bg-primary absolute bottom-0.5 right-0.5 ring-2 ring-ink" />
+            </div>
+            <div className="leading-none">
+              <div className="font-bold text-[15px] tracking-tight text-text">VisionTrack AI</div>
+            </div>
+          </Link>
+
+          {/* Centered Segmented Route Pills */}
+          <nav className="hidden xl:flex items-center gap-1 p-1 rounded-full bg-bg border border-border">
+            {primaryNav.map((item) => {
+              const active = location.pathname === item.path;
+              return (
+                <Link
+                  key={item.key}
+                  to={item.path}
+                  className={`relative px-3.5 py-1.5 rounded-full text-[13px] transition flex items-center gap-1.5 ${
+                    active
+                      ? "bg-ink text-bg font-semibold shadow-sm"
+                      : "text-secondary hover:text-text font-medium"
+                  }`}
+                >
+                  {item.label}
+                  {item.key === "alerts" && activeAlerts > 0 && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${active ? "bg-primary" : "bg-danger"}`}
+                    />
+                  )}
+                </Link>
+              );
+            })}
+
+            {/* More Dropdown (or displays active secondary screen directly as a dark pill!) */}
+            <div ref={moreRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreOpen((o) => !o)}
+                className={`px-3.5 py-1.5 rounded-full text-[13px] transition flex items-center gap-1 ${
+                  activeMore
+                    ? "bg-ink text-bg font-semibold shadow-sm"
+                    : "text-secondary hover:text-text font-medium"
+                }`}
+              >
+                {activeMore ? activeMore.label : "More"}
+                <ChevronDown className={`w-3.5 h-3.5 transition ${moreOpen ? "rotate-180" : ""}`} />
+              </button>
+
+              {moreOpen && (
+                <div className="absolute right-0 mt-2.5 w-60 p-1.5 rounded-2xl bg-card border border-border shadow-float z-50">
+                  {moreNav.map((m) => {
+                    const mActive = location.pathname === m.path;
+                    return (
+                      <Link
+                        key={m.key}
+                        to={m.path}
+                        onClick={() => setMoreOpen(false)}
+                        className={`flex items-start gap-2.5 px-3 py-2.5 rounded-xl transition ${
+                          mActive ? "bg-elevated text-text" : "hover:bg-bg text-secondary hover:text-text"
                         }`}
                       >
-                        {collapsed ? "" : activeAlerts}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
+                        <m.icon className={`w-4 h-4 mt-0.5 shrink-0 ${mActive ? "text-primary" : "text-muted"}`} />
+                        <div className="min-w-0">
+                          <div className={`text-[13px] leading-tight ${mActive ? "font-semibold text-text" : "font-medium"}`}>
+                            {m.label}
+                          </div>
+                          <div className="text-[11px] text-muted mt-0.5 truncate">{m.desc}</div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          ))}
-        </nav>
+          </nav>
 
-        {/* Bottom Controls */}
-        <div className="p-2 border-t border-border space-y-1 shrink-0">
-          <button
-            onClick={() => setCollapsed((c) => !c)}
-            title={collapsed ? "Expand rail" : "Collapse rail"}
-            className={`flex items-center gap-2.5 w-full rounded-lg text-secondary hover:text-text hover:bg-elevated/70 text-xs transition ${
-              collapsed ? "justify-center p-2" : "px-2.5 py-2"
-            }`}
-          >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-            {!collapsed && <span>Collapse</span>}
-          </button>
-          <button
-            onClick={handleLogout}
-            title="Sign out"
-            className={`flex items-center gap-2.5 w-full rounded-lg text-secondary hover:text-rose-400 hover:bg-danger/10 text-xs transition ${
-              collapsed ? "justify-center p-2" : "px-2.5 py-2"
-            }`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            {!collapsed && <span>Sign out</span>}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Shell */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
-          collapsed ? "pl-[64px]" : "pl-[224px]"
-        }`}
-      >
-        {/* Minimal Floating Top Command Strip */}
-        <header className="h-14 border-b border-border flex items-center justify-between px-4 lg:px-6 bg-sidebar/85 backdrop-blur-md sticky top-0 z-20 gap-3">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <currentItem.icon className="w-4 h-4 text-primary shrink-0" />
-              <h1 className="font-semibold text-sm tracking-tight truncate" id="page-title">
-                {currentItem.label}
-              </h1>
-            </div>
-
-            {/* Quick Workspace Jump Pills */}
-            <div className="hidden lg:flex items-center gap-1 p-0.5 rounded-lg bg-bg border border-border">
-              {[
-                { label: "Overview", path: "/" },
-                { label: "Live", path: "/live" },
-                { label: "Cameras", path: "/cameras" },
-                { label: "Zones", path: "/zones-lines" },
-              ].map((t) => {
-                const active = location.pathname === t.path;
-                return (
-                  <Link
-                    key={t.path}
-                    to={t.path}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                      active
-                        ? "bg-elevated text-text shadow-sm"
-                        : "text-secondary hover:text-text"
-                    }`}
-                  >
-                    {t.label}
-                  </Link>
-                );
-              })}
-            </div>
+          {/* Compact Mobile/Tablet Route Selector */}
+          <div className="xl:hidden flex-1 min-w-0 max-w-[200px]">
+            <select
+              value={location.pathname}
+              onChange={(e) => navigate(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-full bg-bg border border-border text-xs font-medium text-text focus:outline-none focus:border-primary"
+            >
+              {allNav.map((item) => (
+                <option key={item.key} value={item.path}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
           </div>
 
+          {/* Right Status Cluster */}
           <div className="flex items-center gap-2 shrink-0">
             <span
-              className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-full border ${
+              className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full border ${
                 connected
-                  ? "bg-primary/10 text-teal-400 border-primary/30"
-                  : "bg-warning/10 text-amber-400 border-warning/30"
+                  ? "bg-success/10 text-success border-success/25"
+                  : "bg-warning/10 text-warning border-warning/25"
               }`}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${connected ? "bg-teal-400 animate-pulse" : "bg-amber-400"}`} />
-              {connected ? "STREAM OK" : "SYNCING"}
+              <span className={`w-1.5 h-1.5 rounded-full ${connected ? "bg-success animate-pulse" : "bg-warning"}`} />
+              {connected ? "LOCAL OK" : "SYNCING"}
             </span>
 
-            <div className="hidden md:flex items-center gap-2 text-[11px] font-mono text-secondary px-2.5 py-1 rounded-lg bg-bg border border-border tabular-nums">
-              <span className="text-muted">{dateText}</span>
-              <span className="text-text font-medium">{nowText}</span>
-            </div>
+            <span className="hidden md:inline-block font-mono text-xs text-secondary tabular-nums px-1.5">
+              {nowText}
+            </span>
 
             <button
-              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-              title="Switch theme"
-              className="p-2 rounded-lg border border-border bg-bg text-secondary hover:text-text hover:bg-elevated transition"
+              onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+              title={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+              className="p-2 rounded-full text-secondary hover:text-text hover:bg-elevated transition"
             >
-              {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
 
             <Link
               to="/alerts"
-              className="relative p-2 rounded-lg border border-border bg-bg text-secondary hover:text-text hover:bg-elevated transition"
+              className="relative p-2 rounded-full text-secondary hover:text-text hover:bg-elevated transition"
               title="Alerts"
             >
-              <Bell className="w-3.5 h-3.5" />
+              <Bell className="w-4 h-4" />
               {activeAlerts > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger" />
+                <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-primary text-white text-[9px] font-mono font-bold flex items-center justify-center ring-2 ring-card">
+                  {activeAlerts > 99 ? "99" : activeAlerts}
+                </span>
               )}
             </Link>
 
-            <div
-              className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/40 flex items-center justify-center text-xs font-mono font-semibold text-primary"
-              title={userEmail || "Admin"}
-            >
-              {(userEmail || "A").slice(0, 1).toUpperCase()}
+            <div ref={profileRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileOpen((p) => !p)}
+                className="w-8 h-8 rounded-full bg-elevated border border-border flex items-center justify-center text-xs font-bold text-text hover:border-primary/50 transition"
+                title={userEmail || "Account"}
+              >
+                {(userEmail || "A").slice(0, 1).toUpperCase()}
+              </button>
+              {profileOpen && (
+                <div className="absolute right-0 mt-2.5 w-52 p-1.5 rounded-2xl bg-card border border-border shadow-float z-50">
+                  <div className="px-3 py-2 border-b border-border mb-1">
+                    <div className="text-[11px] font-mono uppercase tracking-wider text-muted">Local Node</div>
+                    <div className="text-xs font-medium text-text truncate mt-0.5">{userEmail || "Administrator"}</div>
+                  </div>
+                  <Link
+                    to="/settings"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-secondary hover:text-text hover:bg-bg transition"
+                  >
+                    <SettingsIcon className="w-3.5 h-3.5" />
+                    Settings &amp; Hardware
+                  </Link>
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-danger hover:bg-danger/10 transition"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign out
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </header>
-
-        {/* Full-Width Fluid Canvas */}
-        <main className="flex-1 p-4 lg:p-5 w-full min-w-0">
-          <Outlet />
-        </main>
       </div>
+
+      {/* Full-Width Architectural Bento Canvas */}
+      <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-7 pt-2 pb-7 min-w-0">
+        <Outlet />
+      </main>
     </div>
   );
 }

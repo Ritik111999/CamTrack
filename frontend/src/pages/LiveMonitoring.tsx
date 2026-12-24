@@ -206,7 +206,7 @@ function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean
       aria-checked={checked}
       onClick={(e) => { e.stopPropagation(); onChange(!checked); }}
       className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-        checked ? "bg-primary" : "bg-zinc-700"
+        checked ? "bg-primary" : "bg-border"
       }`}
     >
       <span
@@ -539,7 +539,7 @@ export default function LiveMonitoring() {
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-card border border-border shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-2">
-            <span className={`w-2 h-2 rounded-full ${focusedStatus?.status === "online" ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-zinc-600"}`} />
+            <span className={`w-2 h-2 rounded-full ${focusedStatus?.status === "online" ? "bg-success shadow-[0_0_8px_#34d399]" : "bg-zinc-600"}`} />
             <span className="text-sm font-semibold text-text truncate">
               {focusedCam ? focusedCam.name : "No Camera"}
             </span>
@@ -548,7 +548,7 @@ export default function LiveMonitoring() {
             <select
               value={focusedId}
               onChange={(e) => setFocusedId(e.target.value)}
-              className="text-xs px-2 py-1 rounded-md bg-elevated border border-zinc-700/80 text-text focus:outline-none focus:border-primary"
+              className="text-xs px-2 py-1 rounded-md bg-elevated border border-border text-text focus:outline-none focus:border-primary"
             >
               {cameras.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
@@ -557,9 +557,9 @@ export default function LiveMonitoring() {
           )}
           <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono text-secondary pl-2 border-l border-border">
             <span>{tuning.model_name || focusedCam?.model_name || "yolov8m.pt"}</span>
-            <span className="text-zinc-600">•</span>
+            <span className="text-muted">•</span>
             <span className="uppercase">{tuning.device || "auto"}</span>
-            <span className="text-zinc-600">•</span>
+            <span className="text-muted">•</span>
             <span>{focusedStatus?.resolution || "—"}</span>
           </div>
         </div>
@@ -578,7 +578,7 @@ export default function LiveMonitoring() {
                 title={title}
                 onClick={() => setLayout(l)}
                 className={`p-1.5 rounded-md transition ${
-                  layout === l ? "bg-zinc-700 text-white shadow-sm" : "text-secondary hover:text-text"
+                  layout === l ? "bg-ink text-bg shadow-sm" : "text-secondary hover:text-text"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -586,14 +586,14 @@ export default function LiveMonitoring() {
             ))}
           </div>
 
-          <div className="w-px h-5 bg-zinc-800 mx-0.5" />
+          <div className="w-px h-5 bg-elevated mx-0.5" />
 
           <button
             onClick={() => setSoundEnabled((s) => !s)}
             title={soundEnabled ? "Mute Alert Chime" : "Enable Alert Chime"}
             className={`p-1.5 rounded-lg border transition ${
               soundEnabled
-                ? "bg-primary/15 text-teal-300 border-primary/40"
+                ? "bg-primary/15 text-primary border-primary/40"
                 : "bg-elevated text-secondary border-border hover:text-text"
             }`}
           >
@@ -605,8 +605,8 @@ export default function LiveMonitoring() {
             title="Draw Ignore Mask directly on video (M)"
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
               dragMaskMode
-                ? "bg-rose-500/20 text-rose-300 border-rose-500/50"
-                : "bg-elevated text-zinc-300 border-border hover:bg-zinc-800"
+                ? "bg-danger/10 text-danger border-danger/40"
+                : "bg-elevated text-text border-border hover:bg-elevated"
             }`}
           >
             <Ban className="w-3.5 h-3.5" />
@@ -617,7 +617,7 @@ export default function LiveMonitoring() {
             disabled={savingClip || !focusedCam}
             onClick={saveEventClip}
             title="Save last 10 seconds as MP4 clip (C)"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-elevated text-zinc-300 border border-border hover:bg-zinc-800 disabled:opacity-40 transition"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-elevated text-text border border-border hover:bg-elevated disabled:opacity-40 transition"
           >
             <Film className="w-3.5 h-3.5 text-primary" />
             <span className="hidden sm:inline">{savingClip ? "Saving…" : "Clip"}</span>
@@ -628,7 +628,7 @@ export default function LiveMonitoring() {
             title="Toggle Inspector Panel (I)"
             className={`p-1.5 rounded-lg border transition ${
               showInspector
-                ? "bg-primary/15 text-teal-300 border-primary/40"
+                ? "bg-primary/15 text-primary border-primary/40"
                 : "bg-elevated text-secondary border-border hover:text-text"
             }`}
           >
@@ -643,10 +643,10 @@ export default function LiveMonitoring() {
         <div className={`grid gap-3 min-h-0 overflow-y-auto ${gridClass[layout]}`}>
           {cameras.length === 0 ? (
             <div className="col-span-full rounded-xl bg-card border border-dashed border-border flex flex-col items-center justify-center p-12 text-center">
-              <Radio className="w-10 h-10 text-zinc-600 mb-3" />
+              <Radio className="w-10 h-10 text-muted mb-3" />
               <p className="text-sm font-medium text-text mb-1">No cameras connected</p>
               <p className="text-xs text-secondary mb-5">Add your laptop webcam or an RTSP stream to begin monitoring.</p>
-              <Link to="/cameras" className="bg-primary text-zinc-950 font-semibold px-4 py-2 rounded-lg text-xs font-medium hover:bg-teal-400">
+              <Link to="/cameras" className="bg-primary text-text font-semibold px-4 py-2 rounded-lg text-xs font-medium hover:bg-primary-hover">
                 Add Camera
               </Link>
             </div>
@@ -684,7 +684,7 @@ export default function LiveMonitoring() {
                   onClick={() => setTab(id)}
                   className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[10px] font-medium transition ${
                     tab === id
-                      ? "bg-zinc-800 text-white shadow-sm"
+                      ? "bg-ink text-bg shadow-sm"
                       : "text-secondary hover:text-text hover:bg-elevated/60"
                   }`}
                 >
@@ -700,22 +700,22 @@ export default function LiveMonitoring() {
                 <>
                   {/* Compact KPI Row */}
                   <div className="grid grid-cols-4 gap-1.5">
-                    <MiniMetric label="Total" value={focusedStatus?.visible_people ?? 0} tone="text-white" />
-                    <MiniMetric label="Stand" value={focusedScene?.standing ?? 0} tone="text-teal-400" />
-                    <MiniMetric label="Seat" value={focusedScene?.seated ?? 0} tone="text-emerald-400" />
-                    <MiniMetric label="Bags" value={focusedScene?.unattended ?? 0} tone={(focusedScene?.unattended ?? 0) > 0 ? "text-rose-400" : "text-secondary"} />
+                    <MiniMetric label="Total" value={focusedStatus?.visible_people ?? 0} tone="text-text" />
+                    <MiniMetric label="Stand" value={focusedScene?.standing ?? 0} tone="text-primary" />
+                    <MiniMetric label="Seat" value={focusedScene?.seated ?? 0} tone="text-success" />
+                    <MiniMetric label="Bags" value={focusedScene?.unattended ?? 0} tone={(focusedScene?.unattended ?? 0) > 0 ? "text-danger" : "text-secondary"} />
                   </div>
 
                   {/* Focus Only (Isolate Selected Person(s)) Control Bar */}
                   <div className={`px-2.5 py-2 rounded-lg border space-y-2 transition ${
                     tuning.focus_only && (tuning.tracked_ids?.length || 0) > 0
-                      ? "bg-amber-500/10 border-amber-500/40"
+                      ? "bg-primary/[0.06] border-primary/40"
                       : "bg-elevated/60 border-border"
                   }`}>
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-[11px] font-semibold text-text flex items-center gap-1.5">
-                          <Crosshair className={`w-3.5 h-3.5 ${tuning.focus_only ? "text-amber-400" : "text-secondary"}`} />
+                          <Crosshair className={`w-3.5 h-3.5 ${tuning.focus_only ? "text-primary" : "text-secondary"}`} />
                           Focus Only Mode
                         </div>
                         <div className="text-[10px] text-secondary truncate">
@@ -745,7 +745,7 @@ export default function LiveMonitoring() {
                             onClick={() => applyTuning({ focus_style: val })}
                             className={`py-1 rounded-md text-[10px] font-medium border transition ${
                               (tuning.focus_style || "spotlight") === val
-                                ? "bg-amber-500 text-zinc-950 border-amber-400 font-semibold"
+                                ? "bg-primary text-white border-primary font-semibold"
                                 : "bg-bg text-secondary border-border hover:text-text"
                             }`}
                           >
@@ -759,11 +759,11 @@ export default function LiveMonitoring() {
                   {/* Active Monitored Targets Stack (Single or Multiple!) */}
                   {(tuning.tracked_ids?.length || 0) > 0 && (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-primary">
                         <span>Monitored ({tuning.tracked_ids.length})</span>
                         <button
                           onClick={() => applyTuning({ tracked_ids: [], highlight_track_id: null, focus_only: false })}
-                          className="text-secondary hover:text-rose-400 normal-case font-medium"
+                          className="text-secondary hover:text-danger normal-case font-medium"
                         >
                           Clear all
                         </button>
@@ -771,9 +771,9 @@ export default function LiveMonitoring() {
                       {tuning.tracked_ids.map((tid) => {
                         const info = (focusedScene?.targets || []).find((x) => x.track_id === tid);
                         return (
-                          <div key={tid} className="rounded-lg bg-bg border border-amber-500/40 overflow-hidden">
-                            <div className="px-2.5 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between">
-                              <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
+                          <div key={tid} className="rounded-lg bg-bg border border-primary/40 overflow-hidden">
+                            <div className="px-2.5 py-1.5 bg-primary/[0.06] border-b border-primary/25 flex items-center justify-between">
+                              <span className="text-[11px] font-semibold text-primary flex items-center gap-1.5">
                                 <Crosshair className="w-3.5 h-3.5" />
                                 Target #{tid}
                               </span>
@@ -782,8 +782,8 @@ export default function LiveMonitoring() {
                                   <span
                                     className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-semibold ${
                                       info.status === "lost"
-                                        ? "bg-rose-500/20 text-rose-300"
-                                        : "bg-amber-500/20 text-amber-200"
+                                        ? "bg-danger/10 text-danger"
+                                        : "bg-primary/15 text-warning"
                                     }`}
                                   >
                                     {info.status}
@@ -791,7 +791,7 @@ export default function LiveMonitoring() {
                                 )}
                                 <button
                                   onClick={() => toggleTrackedTarget(tid)}
-                                  className="p-0.5 rounded hover:bg-elevated text-secondary hover:text-white"
+                                  className="p-0.5 rounded hover:bg-elevated text-secondary hover:text-text"
                                   title={`Remove Target #${tid}`}
                                 >
                                   <X className="w-3.5 h-3.5" />
@@ -833,10 +833,10 @@ export default function LiveMonitoring() {
                   {/* Live Hand / Palm Detection Readout */}
                   {(focusedScene?.handsCount ?? 0) > 0 && (
                     <div className="px-2.5 py-2 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-between text-xs">
-                      <span className="font-medium text-teal-300">
+                      <span className="font-medium text-primary">
                         {(focusedScene?.hands || []).map((h) => `${h.gesture} (${h.fingers_up}/5)`).join(" · ")}
                       </span>
-                      <span className="font-mono font-semibold text-amber-400">
+                      <span className="font-mono font-semibold text-primary">
                         {focusedScene?.totalFingers ?? 0} fingers
                       </span>
                     </div>
@@ -863,7 +863,7 @@ export default function LiveMonitoring() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-secondary">
                       <span className="flex items-center gap-1"><Users className="w-3 h-3" /> Confirmed Tracks</span>
-                      <span className="font-mono text-zinc-300">{activeTracks.length}</span>
+                      <span className="font-mono text-text">{activeTracks.length}</span>
                     </div>
                     {activeTracks.length === 0 ? (
                       <div className="p-4 text-center rounded-lg bg-elevated/40 border border-dashed border-border text-[11px] text-muted">
@@ -879,12 +879,12 @@ export default function LiveMonitoring() {
                               onClick={() => toggleTrackedTarget(t.track_id)}
                               className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg border text-xs transition ${
                                 locked
-                                  ? "bg-amber-500/15 border-amber-500/50 text-white"
-                                  : "bg-elevated/60 border-border hover:border-zinc-700 text-zinc-300"
+                                  ? "bg-primary/10 border-primary/50 text-text font-medium"
+                                  : "bg-bg border-border hover:border-muted/60 text-text"
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0">
-                                <Crosshair className={`w-3.5 h-3.5 shrink-0 ${locked ? "text-amber-400" : "text-muted"}`} />
+                                <Crosshair className={`w-3.5 h-3.5 shrink-0 ${locked ? "text-primary" : "text-muted"}`} />
                                 <span className="font-mono font-semibold">#{t.track_id}</span>
                                 <span className="text-[10px] text-secondary truncate capitalize">
                                   {t.posture && t.posture !== "unknown" ? t.posture : ""}
@@ -893,7 +893,7 @@ export default function LiveMonitoring() {
                               </div>
                               <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
                                 <span className="text-secondary">{Math.round((t.confidence || 0) * 100)}%</span>
-                                <span className="text-zinc-300 w-8 text-right">{Math.round(t.visible_duration_seconds || 0)}s</span>
+                                <span className="text-text w-8 text-right">{Math.round(t.visible_duration_seconds || 0)}s</span>
                               </div>
                             </button>
                           );
@@ -919,7 +919,7 @@ export default function LiveMonitoring() {
                             </div>
                             <button
                               onClick={() => ignoreCandidate(c)}
-                              className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 text-[10px] font-medium shrink-0"
+                              className="ml-2 px-1.5 py-0.5 rounded bg-danger/10 text-danger hover:bg-danger/15 text-[10px] font-medium shrink-0"
                             >
                               Ignore
                             </button>
@@ -946,8 +946,8 @@ export default function LiveMonitoring() {
                         <ResponsiveContainer width="100%" height="100%">
                           <AreaChart data={sparkline}>
                             <YAxis hide allowDecimals={false} domain={[0, "auto"]} />
-                            <Tooltip contentStyle={{ backgroundColor: "#141418", border: "1px solid #232329", fontSize: 11 }} />
-                            <Area type="monotone" dataKey="v" stroke="#14B8A6" strokeWidth={2} fill="#14B8A6" fillOpacity={0.18} isAnimationActive={false} />
+                            <Tooltip contentStyle={{ backgroundColor: "var(--vt-card)", border: "1px solid var(--vt-border)", borderRadius: 10, fontSize: 11, color: "var(--vt-text)" }} />
+                            <Area type="monotone" dataKey="v" stroke="#E84C1E" strokeWidth={2} fill="#E84C1E" fillOpacity={0.16} isAnimationActive={false} />
                           </AreaChart>
                         </ResponsiveContainer>
                       )}
@@ -962,16 +962,16 @@ export default function LiveMonitoring() {
                         {focusedZones.map((z) => (
                           <span key={z.id} className="text-[11px] pl-2 pr-1 py-1 rounded-md bg-elevated border border-border flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: z.color }} />
-                            <span className="text-zinc-300">{z.name}</span>
+                            <span className="text-text">{z.name}</span>
                             {z.zone_type !== "ignore" && (
-                              <span className="font-mono font-semibold text-white">{z.occupancy}{z.max_occupancy ? `/${z.max_occupancy}` : ""}</span>
+                              <span className="font-mono font-semibold text-text">{z.occupancy}{z.max_occupancy ? `/${z.max_occupancy}` : ""}</span>
                             )}
-                            {z.estimated_wait_seconds ? <span className="text-[10px] text-amber-400 font-mono">~{Math.max(1, Math.round(z.estimated_wait_seconds / 60))}m</span> : null}
+                            {z.estimated_wait_seconds ? <span className="text-[10px] text-primary font-mono">~{Math.max(1, Math.round(z.estimated_wait_seconds / 60))}m</span> : null}
                             <button
                               type="button"
                               onClick={() => removeZone(z.id, z.name)}
                               title={`Remove ${z.name}`}
-                              className="p-0.5 rounded hover:bg-rose-500/20 text-muted hover:text-rose-400 transition"
+                              className="p-0.5 rounded hover:bg-danger/10 text-muted hover:text-danger transition"
                             >
                               <X className="w-3 h-3" />
                             </button>
@@ -985,15 +985,15 @@ export default function LiveMonitoring() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-secondary">
                       <span>Live Events</span>
-                      <Link to="/zones-lines" className="text-[10px] text-teal-400 hover:underline normal-case font-medium">
+                      <Link to="/zones-lines" className="text-[10px] text-primary hover:underline normal-case font-medium">
                         Lines & Zones →
                       </Link>
                     </div>
                     {events.length === 0 ? (
                       <div className="p-4 text-center rounded-lg bg-elevated/40 border border-dashed border-border text-[11px] text-muted space-y-1">
                         <div>No events recorded in this session</div>
-                        <div className="text-[10px] text-zinc-600">
-                          Draw a counting line in <Link to="/zones-lines" className="text-teal-400 hover:underline">Zones & Lines</Link> to count In / Out.
+                        <div className="text-[10px] text-muted">
+                          Draw a counting line in <Link to="/zones-lines" className="text-primary hover:underline">Zones & Lines</Link> to count In / Out.
                         </div>
                       </div>
                     ) : (
@@ -1003,12 +1003,12 @@ export default function LiveMonitoring() {
                             key={ev.id}
                             className={`text-[11px] px-2.5 py-1.5 rounded-lg border flex justify-between gap-2 ${
                               ev.kind === "alert"
-                                ? "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                                ? "bg-danger/10 border-danger/30 text-danger"
                                 : ev.kind === "entry"
-                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-success"
                                 : ev.kind === "exit"
-                                ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
-                                : "bg-elevated/60 border-border text-zinc-300"
+                                ? "bg-primary/[0.06] border-amber-500/30 text-primary"
+                                : "bg-elevated/60 border-border text-text"
                             }`}
                           >
                             <span className="truncate">{ev.label}</span>
@@ -1026,10 +1026,10 @@ export default function LiveMonitoring() {
                       <div className="space-y-1">
                         {clips.slice(0, 8).map((cl) => (
                           <div key={cl.filename} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-elevated/60 border border-border text-[11px] gap-2">
-                            <a href={cameraService.clipUrl(focusedCam.id, cl.filename)} target="_blank" rel="noreferrer" className="truncate text-teal-400 hover:underline font-mono">
+                            <a href={cameraService.clipUrl(focusedCam.id, cl.filename)} target="_blank" rel="noreferrer" className="truncate text-primary hover:underline font-mono">
                               {cl.filename.replace("clip_", "").replace(".mp4", "")}
                             </a>
-                            <button onClick={() => deleteEventClip(cl.filename)} className="p-0.5 text-muted hover:text-rose-400 rounded shrink-0">
+                            <button onClick={() => deleteEventClip(cl.filename)} className="p-0.5 text-muted hover:text-danger rounded shrink-0">
                               <Trash2 className="w-3 h-3" />
                             </button>
                           </div>
@@ -1047,17 +1047,17 @@ export default function LiveMonitoring() {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary">Scene Motion</span>
                       <span className={`text-[10px] font-mono uppercase font-semibold px-2 py-0.5 rounded-full ${
                         focusedScene?.motionLevel === "high"
-                          ? "bg-rose-500/20 text-rose-300"
+                          ? "bg-danger/10 text-danger"
                           : focusedScene?.motionLevel === "moderate"
-                          ? "bg-amber-500/20 text-amber-300"
+                          ? "bg-primary/15 text-primary"
                           : focusedScene?.motionLevel === "low"
                           ? "bg-primary/15 text-primary"
-                          : "bg-emerald-500/15 text-emerald-300"
+                          : "bg-success/10 text-success"
                       }`}>
                         {focusedScene?.motionLevel || "calm"}
                       </span>
                     </div>
-                    <div className="text-3xl font-mono font-bold text-white tabular-nums">
+                    <div className="text-3xl font-mono font-bold text-text tabular-nums">
                       {(focusedScene?.motionPercent ?? 0).toFixed(1)}<span className="text-base text-muted ml-0.5">%</span>
                     </div>
                     <div className="h-2 bg-elevated rounded-full overflow-hidden">
@@ -1066,10 +1066,10 @@ export default function LiveMonitoring() {
                           focusedScene?.motionLevel === "high"
                             ? "bg-red-500"
                             : focusedScene?.motionLevel === "moderate"
-                            ? "bg-amber-400"
+                            ? "bg-warning"
                             : focusedScene?.motionLevel === "low"
-                            ? "bg-teal-400"
-                            : "bg-emerald-400"
+                            ? "bg-primary"
+                            : "bg-success"
                         }`}
                         style={{ width: `${Math.min(100, (focusedScene?.motionPercent ?? 0) * 3)}%` }}
                       />
@@ -1086,8 +1086,8 @@ export default function LiveMonitoring() {
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={motionHistory}>
                           <YAxis hide domain={[0, "auto"]} />
-                          <Tooltip contentStyle={{ backgroundColor: "#141418", border: "1px solid #232329", fontSize: 11 }} />
-                          <Area type="monotone" dataKey="m" stroke="#22C55E" strokeWidth={2} fill="#22C55E" fillOpacity={0.2} isAnimationActive={false} />
+                          <Tooltip contentStyle={{ backgroundColor: "var(--vt-card)", border: "1px solid var(--vt-border)", borderRadius: 10, fontSize: 11, color: "var(--vt-text)" }} />
+                          <Area type="monotone" dataKey="m" stroke="#15803D" strokeWidth={2} fill="#15803D" fillOpacity={0.18} isAnimationActive={false} />
                         </AreaChart>
                       </ResponsiveContainer>
                     )}
@@ -1095,8 +1095,8 @@ export default function LiveMonitoring() {
 
                   <label className="block p-3 rounded-lg bg-elevated/50 border border-border space-y-2 text-xs">
                     <div className="flex justify-between">
-                      <span className="text-zinc-300">Alert Threshold</span>
-                      <span className="font-mono text-white">≥ {Math.round(tuning.motion_alert_threshold ?? 25)}%</span>
+                      <span className="text-text">Alert Threshold</span>
+                      <span className="font-mono text-text">≥ {Math.round(tuning.motion_alert_threshold ?? 25)}%</span>
                     </div>
                     <input
                       type="range"
@@ -1117,8 +1117,8 @@ export default function LiveMonitoring() {
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-secondary">Detection</div>
                     <label className="block text-xs">
                       <div className="flex justify-between mb-1">
-                        <span className="text-zinc-300">Confidence</span>
-                        <span className="font-mono text-white">{Math.round(tuning.confidence * 100)}%</span>
+                        <span className="text-text">Confidence</span>
+                        <span className="font-mono text-text">{Math.round(tuning.confidence * 100)}%</span>
                       </div>
                       <input
                         type="range"
@@ -1132,8 +1132,8 @@ export default function LiveMonitoring() {
                     </label>
                     <label className="block text-xs">
                       <div className="flex justify-between mb-1">
-                        <span className="text-zinc-300">Confirm Frames</span>
-                        <span className="font-mono text-white">{tuning.min_confirm_frames}</span>
+                        <span className="text-text">Confirm Frames</span>
+                        <span className="font-mono text-text">{tuning.min_confirm_frames}</span>
                       </div>
                       <input
                         type="range"
@@ -1146,7 +1146,7 @@ export default function LiveMonitoring() {
                       />
                     </label>
                     <label className="block text-xs">
-                      <span className="text-zinc-300 block mb-1">Tracker Engine</span>
+                      <span className="text-text block mb-1">Tracker Engine</span>
                       <select
                         value={tuning.tracker || "visiontrack_bytetrack.yaml"}
                         onChange={(e) => applyTuning({ tracker: e.target.value })}
@@ -1161,15 +1161,15 @@ export default function LiveMonitoring() {
                   <div className="p-3 rounded-lg bg-elevated/50 border border-border space-y-2.5">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-secondary">Filters & Privacy</div>
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">Pose Human Verification</span>
+                      <span className="text-text">Pose Human Verification</span>
                       <Switch checked={tuning.pose_verify_enabled} onChange={(v) => applyTuning({ pose_verify_enabled: v })} />
                     </div>
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">Show Filtered Candidates</span>
+                      <span className="text-text">Show Filtered Candidates</span>
                       <Switch checked={tuning.show_tentative} onChange={(v) => applyTuning({ show_tentative: v })} />
                     </div>
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">Auto-save Clip on Alerts</span>
+                      <span className="text-text">Auto-save Clip on Alerts</span>
                       <Switch checked={Boolean(tuning.auto_clip_on_alert)} onChange={(v) => applyTuning({ auto_clip_on_alert: v })} />
                     </div>
                   </div>
@@ -1187,7 +1187,7 @@ export default function LiveMonitoring() {
                             const masks = focusedZones.filter((z) => z.zone_type === "ignore");
                             for (const m of masks) await removeZone(m.id, m.name);
                           }}
-                          className="text-[10px] text-rose-400 hover:underline font-medium"
+                          className="text-[10px] text-danger hover:underline font-medium"
                         >
                           Clear all
                         </button>
@@ -1195,12 +1195,12 @@ export default function LiveMonitoring() {
                       <div className="space-y-1">
                         {focusedZones.filter((z) => z.zone_type === "ignore").map((z) => (
                           <div key={z.id} className="flex items-center justify-between px-2 py-1.5 rounded-md bg-bg border border-border text-xs">
-                            <span className="text-zinc-300 truncate">{z.name}</span>
+                            <span className="text-text truncate">{z.name}</span>
                             <button
                               type="button"
                               onClick={() => removeZone(z.id, z.name)}
                               title={`Remove ${z.name}`}
-                              className="p-1 rounded hover:bg-rose-500/20 text-muted hover:text-rose-400 transition shrink-0"
+                              className="p-1 rounded hover:bg-danger/10 text-muted hover:text-danger transition shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1212,7 +1212,7 @@ export default function LiveMonitoring() {
 
                   <Link
                     to="/zones-lines"
-                    className="block text-center py-2 rounded-lg bg-elevated border border-border text-xs font-medium text-teal-400 hover:bg-zinc-800 transition"
+                    className="block text-center py-2 rounded-lg bg-elevated border border-border text-xs font-medium text-primary hover:bg-elevated transition"
                   >
                     Open Zones & Counting Lines →
                   </Link>
@@ -1370,19 +1370,19 @@ function ProCameraTile({
       ref={tileRef}
       onClick={() => { onSelect(); setMenuOpen(false); }}
       className={`rounded-xl bg-card border flex flex-col overflow-hidden min-h-0 transition ${
-        selected ? "border-zinc-600 shadow-2xl" : "border-border"
+        selected ? "border-primary/40 shadow-float" : "border-border"
       }`}
     >
       {/* Sleek Video Header */}
       <div className="px-3 py-2 flex items-center justify-between border-b border-border bg-sidebar/80 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isOnline ? "bg-emerald-400" : "bg-red-500"}`} />
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isOnline ? "bg-success" : "bg-red-500"}`} />
           <span className="text-xs font-semibold text-text truncate">{camera.name}</span>
           <span className="text-[10px] font-mono text-muted uppercase hidden sm:inline">
             {status?.status || camera.status}
           </span>
           {scene?.focusOnly && (scene?.trackedIds?.length || 0) > 0 && (
-            <span className="text-[9px] font-mono font-semibold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+            <span className="text-[9px] font-mono font-semibold uppercase px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/40">
               Focus · {scene.trackedIds!.length}
             </span>
           )}
@@ -1391,7 +1391,7 @@ function ProCameraTile({
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={(e) => { e.stopPropagation(); downloadSnapshot(); }}
-            className="p-1.5 rounded-md hover:bg-zinc-800 text-secondary hover:text-white transition"
+            className="p-1.5 rounded-md hover:bg-elevated text-secondary hover:text-text transition"
             title="Capture Snapshot"
           >
             <CameraIcon className="w-3.5 h-3.5" />
@@ -1399,7 +1399,7 @@ function ProCameraTile({
           <button
             onClick={(e) => { e.stopPropagation(); toggleRunning(); }}
             className={`p-1.5 rounded-md transition ${
-              isOnline ? "hover:bg-rose-500/20 text-rose-400" : "hover:bg-emerald-500/20 text-emerald-400"
+              isOnline ? "hover:bg-danger/10 text-danger" : "hover:bg-success/15 text-success"
             }`}
             title={isOnline ? "Stop camera" : "Start camera"}
           >
@@ -1411,7 +1411,7 @@ function ProCameraTile({
               if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
               else tileRef.current?.requestFullscreen?.().catch(() => {});
             }}
-            className="p-1.5 rounded-md hover:bg-zinc-800 text-secondary hover:text-white transition"
+            className="p-1.5 rounded-md hover:bg-elevated text-secondary hover:text-text transition"
             title="Fullscreen"
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -1419,7 +1419,7 @@ function ProCameraTile({
           <Link
             to="/cameras"
             onClick={(e) => e.stopPropagation()}
-            className="p-1.5 rounded-md hover:bg-zinc-800 text-secondary hover:text-white transition"
+            className="p-1.5 rounded-md hover:bg-elevated text-secondary hover:text-text transition"
             title="Camera settings"
           >
             <Settings className="w-3.5 h-3.5" />
@@ -1445,7 +1445,7 @@ function ProCameraTile({
           if (!dragMaskMode || !dragStart) return;
           finishDragMask(e.clientX, e.clientY);
         }}
-        className={`relative bg-[#050507] flex-1 min-h-[260px] flex items-center justify-center overflow-hidden select-none ${
+        className={`relative bg-stage flex-1 min-h-[260px] flex items-center justify-center overflow-hidden select-none ${
           dragMaskMode ? "cursor-crosshair" : ""
         }`}
       >
@@ -1458,9 +1458,9 @@ function ProCameraTile({
           />
         ) : (
           <div className="text-center space-y-2 p-6">
-            <Radio className="w-8 h-8 text-zinc-700 mx-auto" />
+            <Radio className="w-8 h-8 text-white/30 mx-auto" />
             <p className="text-xs text-secondary">Stream {status?.status || camera.status}</p>
-            <button onClick={(e) => { e.stopPropagation(); toggleRunning(); }} className="px-3 py-1.5 rounded-lg bg-primary text-zinc-950 font-semibold text-xs font-medium hover:bg-teal-400">
+            <button onClick={(e) => { e.stopPropagation(); toggleRunning(); }} className="px-3 py-1.5 rounded-lg bg-primary text-text font-semibold text-xs font-medium hover:bg-primary-hover">
               Start Camera
             </button>
           </div>
@@ -1473,7 +1473,7 @@ function ProCameraTile({
         )}
         {dragStart && dragCur && (
           <div
-            className="absolute border-2 border-dashed border-red-400 bg-rose-500/20 pointer-events-none"
+            className="absolute border-2 border-dashed border-red-400 bg-danger/10 pointer-events-none"
             style={{
               left: `${Math.min(dragStart.x, dragCur.x) * 100}%`,
               top: `${Math.min(dragStart.y, dragCur.y) * 100}%`,
@@ -1488,7 +1488,7 @@ function ProCameraTile({
           </span>
         )}
         {isStale && (
-          <span className="absolute top-3 right-3 bg-amber-500 text-zinc-950 text-[10px] font-bold px-2 py-0.5 rounded">
+          <span className="absolute top-3 right-3 bg-primary text-white text-[10px] font-bold px-2 py-0.5 rounded">
             STALE
           </span>
         )}
@@ -1500,23 +1500,23 @@ function ProCameraTile({
         <div className="flex items-center gap-4 text-[11px] font-mono tabular-nums">
           <div className="flex items-center gap-1.5">
             <span className="text-muted font-sans text-[10px] uppercase tracking-wider">Visible</span>
-            <span className="text-white font-semibold">{status?.visible_people ?? 0}</span>
+            <span className="text-text font-semibold">{status?.visible_people ?? 0}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-muted font-sans text-[10px] uppercase tracking-wider">In</span>
-            <span className="text-emerald-400 font-semibold">{status?.entries ?? 0}</span>
+            <span className="text-success font-semibold">{status?.entries ?? 0}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-muted font-sans text-[10px] uppercase tracking-wider">Out</span>
-            <span className="text-amber-400 font-semibold">{status?.exits ?? 0}</span>
+            <span className="text-primary font-semibold">{status?.exits ?? 0}</span>
           </div>
           <div className="hidden sm:flex items-center gap-1.5 pl-3 border-l border-border">
-            <span className="text-zinc-300">{(status?.fps ?? 0).toFixed(1)} fps</span>
-            <span className="text-zinc-600">·</span>
+            <span className="text-text">{(status?.fps ?? 0).toFixed(1)} fps</span>
+            <span className="text-muted">·</span>
             <span className="text-secondary">{Math.round(status?.inference_latency_ms ?? 0)}ms</span>
             {pendingCount > 0 && (
               <>
-                <span className="text-zinc-600">·</span>
+                <span className="text-muted">·</span>
                 <span className="text-muted">{pendingCount} filtered</span>
               </>
             )}
@@ -1536,8 +1536,8 @@ function ProCameraTile({
               onClick={(e) => { e.stopPropagation(); toggleOverlay(k); }}
               className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition border ${
                 overlays[k]
-                  ? "bg-primary/20 text-teal-300 border-primary/40"
-                  : "bg-transparent text-secondary border-transparent hover:bg-zinc-800 hover:text-text"
+                  ? "bg-primary/20 text-primary border-primary/40"
+                  : "bg-transparent text-secondary border-transparent hover:bg-elevated hover:text-text"
               }`}
             >
               <Icon className="w-3 h-3" />
@@ -1551,8 +1551,8 @@ function ProCameraTile({
               onClick={(e) => { e.stopPropagation(); setMenuOpen((o) => !o); }}
               className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition ${
                 menuOpen
-                  ? "bg-zinc-800 text-white border-zinc-700"
-                  : "bg-elevated text-zinc-300 border-border hover:bg-zinc-800"
+                  ? "bg-ink text-bg border-border"
+                  : "bg-elevated text-text border-border hover:bg-elevated"
               }`}
             >
               <Layers className="w-3 h-3" />
@@ -1563,7 +1563,7 @@ function ProCameraTile({
             {menuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 bottom-9 w-56 rounded-xl bg-sidebar border border-zinc-700/80 shadow-2xl p-2.5 z-30 space-y-2.5"
+                className="absolute right-0 bottom-9 w-56 rounded-2xl bg-card border border-border shadow-float p-2.5 z-30 space-y-2.5"
               >
                 <div className="space-y-1.5">
                   <div className="text-[9px] font-semibold uppercase tracking-wider text-muted px-1">Detection</div>
@@ -1576,7 +1576,7 @@ function ProCameraTile({
                     ["show_trails", "Motion Trails"],
                   ] as Array<[keyof OverlayConfig, string]>).map(([k, label]) => (
                     <div key={k} className="flex items-center justify-between text-xs px-1 py-0.5">
-                      <span className="text-zinc-300">{label}</span>
+                      <span className="text-text">{label}</span>
                       <Switch checked={Boolean(overlays[k])} onChange={() => toggleOverlay(k)} />
                     </div>
                   ))}
@@ -1590,7 +1590,7 @@ function ProCameraTile({
                     ["show_objects", "Carried / Bags"],
                   ] as Array<[keyof OverlayConfig, string]>).map(([k, label]) => (
                     <div key={k} className="flex items-center justify-between text-xs px-1 py-0.5">
-                      <span className="text-zinc-300">{label}</span>
+                      <span className="text-text">{label}</span>
                       <Switch checked={Boolean(overlays[k])} onChange={() => toggleOverlay(k)} />
                     </div>
                   ))}
@@ -1604,7 +1604,7 @@ function ProCameraTile({
                     ["privacy_blur", "Full Body Blur"],
                   ] as Array<[keyof OverlayConfig, string]>).map(([k, label]) => (
                     <div key={k} className="flex items-center justify-between text-xs px-1 py-0.5">
-                      <span className="text-zinc-300">{label}</span>
+                      <span className="text-text">{label}</span>
                       <Switch checked={Boolean(overlays[k])} onChange={() => toggleOverlay(k)} />
                     </div>
                   ))}

@@ -1,20 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Activity,
   AlertCircle,
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
-  Clock,
   Maximize2,
   Play,
   Radio,
   Square,
-  TrendingUp,
-  Users,
   Video,
-  Wifi,
 } from "lucide-react";
 import {
   Area,
@@ -26,11 +21,7 @@ import {
   YAxis,
 } from "recharts";
 import { toast } from "sonner";
-import {
-  alertService,
-  analyticsService,
-  cameraService,
-} from "@/services/api";
+import { alertService, analyticsService, cameraService } from "@/services/api";
 import { useCameraEvents } from "@/hooks/useCameraEvents";
 import type {
   Alert,
@@ -236,41 +227,52 @@ export default function Dashboard() {
   }
 
   const isRunning = camStatus?.status === "online" || camStatus?.status === "connecting";
+  const onlineCount = summary?.online_cameras ?? 0;
+  const totalCount = summary?.total_cameras ?? cameras.length;
+  const activeAlertCount = summary?.active_alerts ?? 0;
+  const avgDwell = Math.round(summary?.average_dwell_time_seconds ?? 0);
+  const dwellText = avgDwell >= 60 ? `${Math.floor(avgDwell / 60)}m ${avgDwell % 60}s` : `${avgDwell}s`;
 
   if (loading) {
     return (
-      <div className="space-y-4">
-        <div className="vt-card h-20 animate-pulse" />
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <div className="xl:col-span-8 vt-card h-[420px] animate-pulse" />
-          <div className="xl:col-span-4 vt-card h-[420px] animate-pulse" />
+      <div className="space-y-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="vt-card h-20 animate-pulse" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          <div className="xl:col-span-8 vt-card h-[440px] animate-pulse" />
+          <div className="xl:col-span-4 vt-card h-[440px] animate-pulse" />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      {/* Unified Command Header + Global Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      {/* Editorial Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
         <div>
-          <div className="text-[10px] font-mono uppercase tracking-widest text-primary">
-            Operations Summary
-          </div>
-          <h2 className="text-xl font-semibold tracking-tight">Command Overview</h2>
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight leading-tight text-text">
+            Command Overview
+          </h1>
+          <p className="text-xs sm:text-[13px] text-secondary mt-0.5">
+            {onlineCount} active local camera{onlineCount === 1 ? "" : "s"} &middot; Asia/Kolkata
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             disabled={busy || cameras.length === 0}
             onClick={startAll}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-primary text-zinc-950 hover:bg-teal-400 disabled:opacity-40 transition"
+            className="flex items-center gap-1.5 px-4 py-2 text-xs vt-btn-primary"
           >
             <Play className="w-3.5 h-3.5" /> Start All
           </button>
           <button
             disabled={busy || cameras.length === 0}
             onClick={stopAll}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-card border border-border text-secondary hover:text-rose-400 hover:border-danger/40 disabled:opacity-40 transition"
+            className="flex items-center gap-1.5 px-4 py-2 text-xs vt-btn-secondary"
           >
             <Square className="w-3.5 h-3.5" /> Stop All
           </button>
@@ -278,212 +280,314 @@ export default function Dashboard() {
       </div>
 
       {summary?.occupancy_anomaly && (
-        <div className="px-3.5 py-2.5 rounded-xl bg-warning/10 border border-warning/30 text-amber-300 text-xs">
-          Occupancy anomaly detected: exits exceeded initial occupancy + entries. Showing non-negative estimate.
+        <div className="px-4 py-2.5 rounded-2xl bg-warning/10 border border-warning/30 text-warning text-xs font-medium">
+          Occupancy anomaly detected: exits exceeded initial occupancy + entries. Showing safe non-negative estimate.
         </div>
       )}
 
-      {/* Sleek Single-Strip Metric Ticker */}
-      <div className="vt-card grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 divide-y sm:divide-y-0 divide-x divide-border overflow-hidden">
-        <MetricCell label="Visible" value={summary?.visible_people ?? 0} icon={<Users className="w-3.5 h-3.5 text-primary" />} />
-        <MetricCell label="Entries" value={summary?.today_entries ?? 0} icon={<ArrowDownLeft className="w-3.5 h-3.5 text-success" />} />
-        <MetricCell label="Exits" value={summary?.today_exits ?? 0} icon={<ArrowUpRight className="w-3.5 h-3.5 text-warning" />} />
-        <MetricCell label="Occupancy" value={summary?.estimated_occupancy ?? 0} icon={<Activity className="w-3.5 h-3.5 text-teal-300" />} />
-        <MetricCell label="Peak" value={summary?.peak_occupancy ?? 0} icon={<TrendingUp className="w-3.5 h-3.5 text-amber-300" />} />
-        <MetricCell label="Avg Dwell" value={`${Math.round(summary?.average_dwell_time_seconds ?? 0)}s`} icon={<Clock className="w-3.5 h-3.5 text-secondary" />} />
-        <MetricCell
-          label="Cameras"
-          value={`${summary?.online_cameras ?? 0}/${summary?.total_cameras ?? cameras.length}`}
-          icon={<Wifi className="w-3.5 h-3.5 text-primary" />}
-        />
-        <MetricCell
-          label="Alerts"
-          value={summary?.active_alerts ?? 0}
-          icon={<AlertCircle className={`w-3.5 h-3.5 ${(summary?.active_alerts ?? 0) > 0 ? "text-danger" : "text-muted"}`} />}
-          alert={(summary?.active_alerts ?? 0) > 0}
+      {/* 8 Crisp Architectural KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
+        <KpiCard label="Currently Visible" value={summary?.visible_people ?? 0} icon={<ArrowUpRight className="w-3.5 h-3.5 text-muted" />} />
+        <KpiCard label="Today's Entries" value={summary?.today_entries ?? 0} icon={<ArrowDownLeft className="w-3.5 h-3.5 text-success" />} />
+        <KpiCard label="Today's Exits" value={summary?.today_exits ?? 0} icon={<ArrowUpRight className="w-3.5 h-3.5 text-warning" />} />
+        <KpiCard label="Est. Occupancy" value={summary?.estimated_occupancy ?? 0} icon={<ArrowUpRight className="w-3.5 h-3.5 text-muted" />} />
+        <KpiCard label="Peak Occupancy" value={summary?.peak_occupancy ?? 0} icon={<ArrowUpRight className="w-3.5 h-3.5 text-muted" />} />
+        <KpiCard label="Avg Dwell" value={dwellText} icon={<ArrowUpRight className="w-3.5 h-3.5 text-muted" />} />
+        <KpiCard label="Online Cameras" value={`${onlineCount} / ${totalCount}`} icon={<ArrowUpRight className="w-3.5 h-3.5 text-success" />} />
+        <KpiCard
+          label="Active Alerts"
+          value={activeAlertCount}
+          icon={<AlertCircle className={`w-3.5 h-3.5 ${activeAlertCount > 0 ? "text-primary" : "text-muted"}`} />}
+          alert={activeAlertCount > 0}
         />
       </div>
 
-      {/* Asymmetric Bento Workspace */}
+      {/* Asymmetrical 8/4 Bento Grid */}
       {cameras.length === 0 ? (
-        <div className="vt-card p-12 text-center border-dashed vt-grid-bg">
-          <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/30 flex items-center justify-center mx-auto mb-4">
+        <div className="vt-card p-14 text-center border-dashed vt-grid-bg">
+          <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/25 flex items-center justify-center mx-auto mb-4">
             <Radio className="w-6 h-6 text-primary" />
           </div>
-          <h3 className="text-base font-semibold mb-1">No cameras connected</h3>
+          <h3 className="text-base font-bold text-text mb-1">No cameras connected</h3>
           <p className="text-xs text-secondary mb-6 max-w-md mx-auto">
             Connect your laptop webcam (index 0) or an RTSP stream to activate local tracking, counting, and zone monitoring.
           </p>
           <div className="flex justify-center gap-2.5">
-            <Link to="/cameras" className="bg-primary text-zinc-950 font-semibold px-4 py-2 rounded-lg hover:bg-teal-400 text-xs transition">
+            <Link to="/cameras" className="vt-btn-primary px-5 py-2 text-xs">
               Add Camera
             </Link>
-            <Link to="/video-upload" className="bg-elevated border border-border text-text px-4 py-2 rounded-lg hover:border-primary/40 text-xs transition">
+            <Link to="/video-upload" className="vt-btn-secondary px-5 py-2 text-xs">
               Open Video Lab
             </Link>
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          {/* Hero Live Stage (8 cols) */}
-          <div ref={feedRef} className="xl:col-span-8 vt-card overflow-hidden flex flex-col">
-            <div className="px-3.5 py-2.5 border-b border-border bg-sidebar flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <select
-                  value={selectedId}
-                  onChange={(e) => setSelectedId(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg bg-bg border border-border text-xs font-medium text-text focus:outline-none focus:border-primary"
-                >
-                  {cameras.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} · {c.camera_type}
-                    </option>
-                  ))}
-                </select>
-                <span
-                  className={`text-[10px] font-mono uppercase font-semibold px-2 py-0.5 rounded-full border ${
-                    camStatus?.status === "online"
-                      ? "bg-primary/10 text-teal-400 border-primary/30"
-                      : camStatus?.status === "connecting" || camStatus?.status === "reconnecting"
-                      ? "bg-warning/10 text-amber-400 border-warning/30"
-                      : "bg-danger/10 text-rose-400 border-danger/30"
-                  }`}
-                >
-                  {camStatus?.status || "stopped"}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => toggleCamera(selectedId, isRunning)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
-                    isRunning
-                      ? "bg-danger/10 text-rose-400 border-danger/30 hover:bg-danger/20"
-                      : "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25"
-                  }`}
-                >
-                  {isRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  {isRunning ? "Stop" : "Start"}
-                </button>
-                <button
-                  onClick={() => feedRef.current?.requestFullscreen?.()}
-                  className="p-1.5 rounded-lg bg-bg border border-border text-secondary hover:text-text transition"
-                  title="Fullscreen"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-                <Link
-                  to="/live"
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-elevated border border-border text-text hover:border-primary/50 transition"
-                >
-                  Console <ArrowRight className="w-3 h-3 text-primary" />
-                </Link>
-              </div>
-            </div>
-
-            <div className="relative bg-[#050507] aspect-video flex items-center justify-center overflow-hidden">
-              {isRunning && selectedId ? (
-                <>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Left 8 Columns: Cinema Camera Stage + Hourly Flow */}
+          <div className="xl:col-span-8 flex flex-col gap-5 min-w-0">
+            <div ref={feedRef} className="rounded-[22px] bg-stage border border-border overflow-hidden shadow-card">
+              <div className="relative bg-stage aspect-video flex items-center justify-center overflow-hidden">
+                {isRunning && selectedId ? (
                   <img
                     key={selectedId}
                     src={cameraService.streamUrl(selectedId)}
                     alt="Live camera feed"
                     className="w-full h-full object-contain"
                   />
-                  {camStatus?.stale && (
-                    <span className="absolute top-3 right-3 bg-warning text-zinc-950 text-[10px] font-mono font-bold px-2 py-0.5 rounded">
-                      STALE
-                    </span>
+                ) : (
+                  <div className="text-center text-white/60 text-xs space-y-2 p-6">
+                    <Video className="w-8 h-8 mx-auto text-white/35" />
+                    <p>Stream {camStatus?.status || "stopped"}. Click Start to resume live tracking.</p>
+                  </div>
+                )}
+
+                {/* Top-Left Telemetry Pill */}
+                <div className="absolute top-3.5 left-3.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono text-white/95">
+                  <span className={`w-2 h-2 rounded-full ${camStatus?.status === "online" ? "bg-primary animate-pulse" : "bg-warning"}`} />
+                  <span>{camStatus?.status === "online" ? "LIVE" : (camStatus?.status || "STOPPED").toUpperCase()}</span>
+                  <span className="text-white/40">&middot;</span>
+                  <span>{cameras.find((c) => c.id === selectedId)?.name || "Camera"}</span>
+                  {camStatus?.resolution && (
+                    <>
+                      <span className="text-white/40 hidden sm:inline">&middot;</span>
+                      <span className="hidden sm:inline text-white/75">{camStatus.resolution}</span>
+                    </>
                   )}
-                </>
-              ) : (
-                <div className="text-center text-secondary text-xs space-y-2 p-6">
-                  <Video className="w-8 h-8 mx-auto text-muted" />
-                  <p>Stream {camStatus?.status || "stopped"}. Click Start to resume live tracking.</p>
+                  <span className="text-white/40 hidden sm:inline">&middot;</span>
+                  <span className="hidden sm:inline">{(camStatus?.fps ?? 0).toFixed(1)} FPS</span>
+                  <span className="text-white/40 hidden md:inline">&middot;</span>
+                  <span className="hidden md:inline text-white/75">{Math.round(camStatus?.inference_latency_ms ?? 0)}ms</span>
                 </div>
-              )}
+
+                {camStatus?.stale && isRunning && (
+                  <span className="absolute top-3.5 right-3.5 bg-warning text-white text-[10px] font-mono font-bold px-2.5 py-1 rounded-full">
+                    STALE
+                  </span>
+                )}
+
+                {/* Floating Bottom Control Pill */}
+                <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-card/95 backdrop-blur-md border border-border shadow-float max-w-[95%]">
+                  <select
+                    value={selectedId}
+                    onChange={(e) => setSelectedId(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl bg-bg border border-border text-xs font-medium text-text focus:outline-none max-w-[140px]"
+                  >
+                    {cameras.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Link
+                    to="/live"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-ink text-bg text-xs font-semibold hover:opacity-90 transition whitespace-nowrap"
+                  >
+                    Open Live Console
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                  <button
+                    onClick={() => toggleCamera(selectedId, isRunning)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-bg border border-border text-xs font-medium text-text hover:bg-elevated transition whitespace-nowrap"
+                  >
+                    {isRunning ? <Square className="w-3 h-3 text-danger" /> : <Play className="w-3 h-3 text-success" />}
+                    {isRunning ? "Pause" : "Start"}
+                  </button>
+                  <button
+                    onClick={() => feedRef.current?.requestFullscreen?.()}
+                    className="p-1.5 rounded-xl bg-bg border border-border text-secondary hover:text-text hover:bg-elevated transition"
+                    title="Fullscreen"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Overlay Strip */}
+              <div className="px-4 py-2.5 bg-card border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-4 font-mono tabular-nums text-secondary">
+                  <span>VIS <strong className="text-text">{camStatus?.visible_people ?? 0}</strong></span>
+                  <span>IN <strong className="text-success">{camStatus?.entries ?? 0}</strong></span>
+                  <span>OUT <strong className="text-warning">{camStatus?.exits ?? 0}</strong></span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    ["show_boxes", "Boxes"],
+                    ["show_ids", "IDs"],
+                    ["show_trails", "Trails"],
+                    ["show_zones", "Zones"],
+                    ["show_lines", "Lines"],
+                    ["show_heatmap", "Heat"],
+                    ["privacy_blur", "Blur"],
+                  ] as Array<[keyof OverlayConfig, string]>).map(([k, label]) => (
+                    <button
+                      key={k}
+                      onClick={() => toggleOverlay(k)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+                        overlays[k]
+                          ? "bg-primary/10 text-primary border-primary/35 font-semibold"
+                          : "bg-bg text-secondary border-border hover:text-text"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            <div className="px-3.5 py-2 border-t border-border bg-sidebar flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <div className="flex flex-wrap gap-4 font-mono tabular-nums text-secondary">
-                <span>VIS <strong className="text-text">{camStatus?.visible_people ?? 0}</strong></span>
-                <span>RES <strong className="text-text">{camStatus?.resolution || "—"}</strong></span>
-                <span>FPS <strong className="text-text">{(camStatus?.fps ?? 0).toFixed(1)}</strong></span>
-                <span>LAT <strong className="text-text">{Math.round(camStatus?.inference_latency_ms ?? 0)}ms</strong></span>
+            {/* Hourly Flow Chart */}
+            <div className="vt-card p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-bold tracking-tight text-text">
+                  Hourly Flow &middot; Entries vs Exits
+                </h3>
+                <div className="flex items-center gap-4 text-[11px] font-medium text-secondary">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-primary" /> Entries
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-0.5 border-t-2 border-dashed border-ink" /> Exits
+                  </span>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1">
-                {([
-                  ["show_boxes", "Boxes"],
-                  ["show_ids", "IDs"],
-                  ["show_trails", "Trails"],
-                  ["show_zones", "Zones"],
-                  ["show_lines", "Lines"],
-                  ["show_heatmap", "Heat"],
-                  ["privacy_blur", "Blur"],
-                ] as Array<[keyof OverlayConfig, string]>).map(([k, label]) => (
-                  <button
-                    key={k}
-                    onClick={() => toggleOverlay(k)}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition ${
-                      overlays[k]
-                        ? "bg-primary/15 text-primary border-primary/40"
-                        : "bg-bg text-muted border-border hover:text-text"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={traffic}>
+                    <defs>
+                      <linearGradient id="vtEntryGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#E84C1E" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#E84C1E" stopOpacity={0.01} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E0D6" vertical={false} />
+                    <XAxis dataKey="hour" stroke="#8A857C" fontSize={11} tickLine={false} axisLine={false} />
+                    <YAxis stroke="#8A857C" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "var(--vt-card)",
+                        border: "1px solid var(--vt-border)",
+                        borderRadius: 12,
+                        fontSize: 12,
+                        color: "var(--vt-text)",
+                        boxShadow: "0 6px 20px rgba(23,22,20,0.08)",
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="entries"
+                      name="Entries"
+                      stroke="#E84C1E"
+                      strokeWidth={2.2}
+                      fill="url(#vtEntryGrad)"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="exits"
+                      name="Exits"
+                      stroke="#171614"
+                      strokeWidth={1.8}
+                      strokeDasharray="5 4"
+                      fill="transparent"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
               </div>
             </div>
           </div>
 
-          {/* Right Intelligence Rail (4 cols) */}
-          <div className="xl:col-span-4 flex flex-col gap-4">
-            <div className="vt-card p-4 flex-1 flex flex-col min-h-[200px]">
+          {/* Right 4 Columns: Stacked White Intelligence Cards */}
+          <div className="xl:col-span-4 flex flex-col gap-5 min-w-0">
+            <div className="vt-card p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold tracking-tight text-text">Zone &amp; Camera Status</h3>
+                <Link to="/zones-lines" className="text-[11px] font-semibold text-primary hover:underline">
+                  Configure →
+                </Link>
+              </div>
+              <div className="space-y-3">
+                {cameras.slice(0, 4).map((c) => {
+                  const isOn = c.id === selectedId ? camStatus?.status === "online" : c.status === "online";
+                  return (
+                    <div key={c.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-text truncate">{c.name}</span>
+                        <span className={`font-mono text-[11px] font-semibold ${isOn ? "text-success" : "text-muted"}`}>
+                          {isOn ? "ONLINE" : c.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-elevated overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${isOn ? "bg-success" : "bg-warning/60"}`}
+                          style={{ width: isOn ? "100%" : "22%" }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="vt-card p-5 flex flex-col min-h-[220px]">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-secondary">Live Activity</h3>
-                <span className="text-[10px] font-mono text-muted">{activities.length}</span>
+                <h3 className="text-sm font-bold tracking-tight text-text">Live Activity</h3>
+                <span className="text-[11px] font-mono text-muted">{activities.length}</span>
               </div>
               {activities.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center text-xs text-muted border border-dashed border-border rounded-lg p-4 text-center">
+                <div className="flex-1 flex items-center justify-center text-xs text-secondary border border-dashed border-border rounded-xl p-5 text-center bg-bg/50">
                   No line or zone events yet in this session.
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                   {activities.map((a) => (
                     <div
                       key={a.id}
-                      className="flex items-center justify-between text-[11px] px-2.5 py-2 rounded-lg bg-bg border border-border"
+                      className="flex items-center justify-between text-xs py-1.5 border-b border-border/60 last:border-none"
                     >
-                      <span className="truncate pr-2 text-text">{a.message}</span>
-                      <span className="text-muted font-mono shrink-0">{a.time}</span>
+                      <span className="flex items-center gap-2 truncate pr-2 text-text">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            a.type === "entry_event"
+                              ? "bg-success"
+                              : a.type === "exit_event"
+                              ? "bg-warning"
+                              : a.type === "alert"
+                              ? "bg-primary"
+                              : "bg-ink"
+                          }`}
+                        />
+                        <span className="truncate">{a.message}</span>
+                      </span>
+                      <span className="text-[11px] text-muted font-mono shrink-0">{a.time}</span>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="vt-card p-4 flex-1 flex flex-col min-h-[190px]">
+            <div className="vt-card p-5 flex flex-col min-h-[180px]">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-secondary">Recent Alerts</h3>
-                <Link to="/alerts" className="text-[11px] text-primary hover:underline">
+                <h3 className="text-sm font-bold tracking-tight text-text">Recent Alerts</h3>
+                <Link to="/alerts" className="text-[11px] font-semibold text-primary hover:underline">
                   Manage →
                 </Link>
               </div>
               {alerts.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center text-xs text-muted border border-dashed border-border rounded-lg p-4 text-center">
+                <div className="flex-1 flex items-center justify-center text-xs text-secondary border border-dashed border-border rounded-xl p-4 text-center bg-bg/50">
                   All systems nominal.
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                   {alerts.map((al) => (
                     <div
                       key={al.id}
-                      className="text-[11px] px-2.5 py-2 rounded-lg bg-danger/10 border border-danger/25"
+                      className="text-xs px-3 py-2.5 rounded-xl bg-bg border border-border flex items-start gap-2.5"
                     >
-                      <div className="font-medium text-rose-200 truncate">{al.message}</div>
-                      <div className="text-[10px] font-mono text-muted mt-0.5">
-                        {new Date(al.triggered_at).toLocaleString()}
+                      <span className={`w-2 h-2 rounded-full mt-1 shrink-0 ${al.severity === "critical" ? "bg-danger" : "bg-warning"}`} />
+                      <div className="min-w-0">
+                        <div className="font-medium text-text truncate">{al.message}</div>
+                        <div className="text-[10px] font-mono text-muted mt-0.5">
+                          {new Date(al.triggered_at).toLocaleString()}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -493,44 +597,11 @@ export default function Dashboard() {
           </div>
         </div>
       )}
-
-      {/* Full-Width Traffic Trend Card */}
-      <div className="vt-card p-4">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-xs font-mono uppercase tracking-wider text-secondary">
-            Hourly Flow · Entries vs Exits
-          </h3>
-          <div className="flex items-center gap-4 text-[10px] font-mono text-secondary">
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-primary" />Entries</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-warning" />Exits</span>
-          </div>
-        </div>
-        <div className="h-56">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={traffic}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#232329" vertical={false} />
-              <XAxis dataKey="hour" stroke="#71717A" fontSize={11} tickLine={false} axisLine={false} />
-              <YAxis stroke="#71717A" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "#141418",
-                  border: "1px solid #232329",
-                  borderRadius: 10,
-                  fontSize: 12,
-                  color: "#F4F4F5",
-                }}
-              />
-              <Area type="monotone" dataKey="entries" name="Entries" stroke="#14B8A6" strokeWidth={2} fill="#14B8A6" fillOpacity={0.14} />
-              <Area type="monotone" dataKey="exits" name="Exits" stroke="#F59E0B" strokeWidth={2} fill="#F59E0B" fillOpacity={0.12} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
     </div>
   );
 }
 
-function MetricCell({
+function KpiCard({
   label,
   value,
   icon,
@@ -542,13 +613,19 @@ function MetricCell({
   alert?: boolean;
 }) {
   return (
-    <div className={`px-3.5 py-3 flex flex-col gap-1 ${alert ? "bg-danger/5" : ""}`}>
-      <div className="flex items-center justify-between">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted">{label}</span>
-        {icon}
-      </div>
-      <div className={`text-xl font-semibold font-mono tabular-nums tracking-tight ${alert ? "text-rose-400" : "text-text"}`}>
-        {value}
+    <div
+      className={`vt-card px-4 py-3.5 flex flex-col justify-between gap-2 ${
+        alert ? "border-primary/40 bg-primary/[0.03]" : ""
+      }`}
+    >
+      <div className="text-[11px] font-medium text-secondary truncate">{label}</div>
+      <div className="flex items-center justify-between gap-1">
+        <span className={`text-xl font-bold font-mono tabular-nums tracking-tight ${alert ? "text-primary" : "text-text"}`}>
+          {value}
+        </span>
+        <span className="w-6 h-6 rounded-full bg-bg border border-border flex items-center justify-center shrink-0">
+          {icon}
+        </span>
       </div>
     </div>
   );

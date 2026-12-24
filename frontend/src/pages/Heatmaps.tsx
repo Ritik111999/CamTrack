@@ -15,7 +15,7 @@ function jetColor(v: number): [number, number, number] {
 export default function Heatmaps() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [cameraId, setCameraId] = useState<string>("");
-  const [opacity, setOpacity] = useState<number>(0.85);
+  const [opacity, setOpacity] = useState<number>(0.82);
   const [gridData, setGridData] = useState<{ grid: number[][]; width: number; height: number }>({
     grid: [],
     width: 0,
@@ -92,18 +92,36 @@ export default function Heatmaps() {
     }
   }
 
+  const maxVal = gridData.grid.length
+    ? Math.max(...gridData.grid.flatMap((col) => col))
+    : 0;
+
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight">Movement Heatmaps</h2>
-        <p className="text-xs text-secondary">
-          Time-weighted activity in the camera image plane (affected by camera perspective). Blue = low, Green = moderate, Yellow = high, Red = very high.
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+        <div>
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-text">Movement Heatmaps</h1>
+          <p className="text-xs sm:text-[13px] text-secondary mt-0.5">
+            Camera image-plane activity &middot; Time-weighted accumulation &middot; Affected by perspective
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={exportPng} className="vt-btn-secondary px-4 py-2 text-xs inline-flex items-center gap-1.5">
+            <Download className="w-3.5 h-3.5" /> Export PNG
+          </button>
+          <button
+            onClick={reset}
+            className="px-4 py-2 rounded-full bg-primary/10 border border-primary/30 text-primary text-xs font-semibold hover:bg-primary/15 transition inline-flex items-center gap-1.5"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Reset
+          </button>
+        </div>
       </div>
 
-      <div className="vt-card p-4 flex flex-wrap gap-3 items-center">
+      {/* Control Strip */}
+      <div className="vt-card p-3.5 flex flex-wrap gap-4 items-center justify-between">
         <select
-          className="px-3 py-1.5 rounded-lg bg-sidebar border border-border text-sm text-text"
+          className="px-3.5 py-1.5 rounded-full bg-bg border border-border text-xs font-medium text-text focus:outline-none focus:border-primary"
           value={cameraId}
           onChange={(e) => setCameraId(e.target.value)}
         >
@@ -113,8 +131,8 @@ export default function Heatmaps() {
           ))}
         </select>
 
-        <label className="flex items-center gap-2 text-xs text-secondary">
-          Opacity
+        <label className="flex items-center gap-3 text-xs font-medium text-secondary">
+          <span>Opacity <strong className="font-mono text-text">{Math.round(opacity * 100)}%</strong></span>
           <input
             type="range"
             min="0.2"
@@ -122,23 +140,61 @@ export default function Heatmaps() {
             step="0.05"
             value={opacity}
             onChange={(e) => setOpacity(Number(e.target.value))}
+            className="w-36 accent-primary"
           />
         </label>
-
-        <button onClick={exportPng} className="flex items-center gap-1.5 bg-primary text-zinc-950 font-semibold px-3 py-1.5 rounded-lg text-xs hover:bg-teal-400">
-          <Download className="w-3.5 h-3.5" /> Export PNG
-        </button>
-        <button onClick={reset} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-danger/15 text-rose-400 border border-danger/30 text-xs hover:bg-danger/25">
-          <RotateCcw className="w-3.5 h-3.5" /> Reset
-        </button>
       </div>
 
-      <div className="vt-card p-4 flex items-center justify-center bg-black/80 aspect-video max-h-[540px]">
-        {gridData.width > 0 && gridData.height > 0 ? (
-          <canvas ref={canvasRef} width={800} height={450} className="w-full h-full object-contain rounded" />
-        ) : (
-          <span className="text-sm text-secondary">No heatmap data yet. Start a camera to accumulate movement observations.</span>
-        )}
+      {/* 75/25 Split */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-9 relative rounded-[22px] bg-stage border border-border shadow-card overflow-hidden aspect-video max-h-[560px] flex items-center justify-center">
+          {gridData.width > 0 && gridData.height > 0 ? (
+            <canvas ref={canvasRef} width={960} height={540} className="w-full h-full object-contain" />
+          ) : (
+            <span className="text-sm text-white/55 px-6 text-center">
+              No heatmap data yet. Start a camera to accumulate movement observations.
+            </span>
+          )}
+
+          <div className="absolute bottom-4 left-4 px-3.5 py-2 rounded-xl bg-black/75 backdrop-blur-md border border-white/10 text-[10px] font-mono text-white/85 flex flex-col gap-1 min-w-[240px]">
+            <div className="h-2 rounded-full w-full" style={{ background: "linear-gradient(90deg, #2563EB, #10B981, #F59E0B, #EF4444)" }} />
+            <div className="flex justify-between">
+              <span>LOW (Blue)</span>
+              <span>MOD (Green/Yellow)</span>
+              <span>HIGH (Red)</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="xl:col-span-3 space-y-4">
+          <div className="vt-card p-5 space-y-3">
+            <h3 className="text-sm font-bold text-text">Accumulation Grid</h3>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-secondary">Resolution</span>
+                <span className="font-mono font-semibold text-text">
+                  {gridData.width > 0 ? `${gridData.width} × ${gridData.height}` : "—"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-secondary">Peak Bucket</span>
+                <span className="font-mono font-semibold text-primary">
+                  {maxVal > 0 ? `${Math.round(maxVal * 100)}%` : "0%"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="vt-card p-5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-text">Data Efficiency</h3>
+              <span className="px-2 py-0.5 rounded-full bg-success/10 text-success text-[10px] font-semibold">Active</span>
+            </div>
+            <p className="text-xs text-secondary leading-relaxed">
+              Aggregated 2D buckets rendered server-side via Python/OpenCV. Zero raw video frames stored in the database.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

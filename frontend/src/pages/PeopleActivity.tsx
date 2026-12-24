@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 import { cameraService, trackService } from "@/services/api";
 import type { Camera, Track } from "@/types";
 
@@ -43,25 +43,27 @@ export default function PeopleActivity() {
   );
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight">People Activity</h2>
-        <p className="text-xs text-secondary">
-          Anonymous tracking sessions scoped per camera session. Returning people may receive a new ID.
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-3 pt-1">
+        <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-text">Activity Log</h1>
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-elevated border border-border text-[11px] font-medium text-secondary">
+          <ShieldCheck className="w-3.5 h-3.5 text-muted" />
+          Anonymous session-scoped tracking IDs &middot; No identity or biometric data
+        </span>
       </div>
 
-      <div className="vt-card p-3 border border-border flex flex-wrap gap-3">
+      {/* Filter Bar */}
+      <div className="vt-card p-3 flex flex-wrap items-center gap-2.5">
         <input
-          placeholder="Search tracking ID"
+          placeholder="Search tracking ID..."
           value={filter.search}
           onChange={(e) => setFilter({ ...filter, search: e.target.value })}
-          className="px-3 py-1.5 rounded-lg bg-sidebar border border-border text-sm text-text w-44"
+          className="px-3.5 py-1.5 rounded-full bg-bg border border-border text-xs text-text placeholder:text-muted w-48 focus:outline-none focus:border-primary"
         />
         <select
           value={filter.camera}
           onChange={(e) => setFilter({ ...filter, camera: e.target.value })}
-          className="px-3 py-1.5 rounded-lg bg-sidebar border border-border text-sm text-text"
+          className="px-3 py-1.5 rounded-full bg-bg border border-border text-xs text-text focus:outline-none focus:border-primary"
         >
           <option value="">All cameras</option>
           {cameras.map((c) => (
@@ -71,98 +73,149 @@ export default function PeopleActivity() {
         <select
           value={filter.status}
           onChange={(e) => setFilter({ ...filter, status: e.target.value })}
-          className="px-3 py-1.5 rounded-lg bg-sidebar border border-border text-sm text-text"
+          className="px-3 py-1.5 rounded-full bg-bg border border-border text-xs text-text focus:outline-none focus:border-primary"
         >
           <option value="">All statuses</option>
           <option value="active">Active</option>
-          <option value="temporarily_lost">Temporarily lost</option>
+          <option value="temporarily_lost">Temp. Lost</option>
           <option value="expired">Expired</option>
         </select>
+        <span className="ml-auto text-[11px] font-mono text-muted px-2">
+          {filtered.length} session{filtered.length === 1 ? "" : "s"}
+        </span>
       </div>
 
-      <div className="vt-card p-4 overflow-x-auto">
-        {filtered.length === 0 ? (
-          <p className="text-sm text-secondary py-6 text-center">No tracking sessions recorded yet.</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead className="text-secondary text-xs uppercase border-b border-border">
-              <tr>
-                <th className="text-left pb-2">Camera</th>
-                <th className="text-left pb-2">Session</th>
-                <th className="text-left pb-2">Track ID</th>
-                <th className="text-left pb-2">First Seen</th>
-                <th className="text-left pb-2">Last Seen</th>
-                <th className="text-left pb-2">Duration</th>
-                <th className="text-left pb-2">Zone</th>
-                <th className="text-left pb-2">Status</th>
-                <th className="text-right pb-2">Entries</th>
-                <th className="text-right pb-2">Exits</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((t) => (
-                <tr
-                  key={`${t.camera_id}-${t.session_id}-${t.track_id}`}
-                  className="border-b border-border hover:bg-white/[0.03] cursor-pointer"
-                  onClick={() => openDetail(t)}
-                >
-                  <td className="py-2 text-xs">{camMap[t.camera_id] || t.camera_id.slice(0, 8)}</td>
-                  <td className="py-2 text-[11px] font-mono text-secondary">{t.session_id?.slice(0, 8)}</td>
-                  <td className="py-2 font-mono font-semibold">#{t.track_id}</td>
-                  <td className="py-2 text-xs text-secondary">{t.first_seen ? new Date(t.first_seen).toLocaleTimeString() : "-"}</td>
-                  <td className="py-2 text-xs text-secondary">{t.last_seen ? new Date(t.last_seen).toLocaleTimeString() : "-"}</td>
-                  <td className="py-2 text-xs font-mono">{Math.round(t.visible_duration_seconds || 0)}s</td>
-                  <td className="py-2 text-xs text-secondary">{t.current_zone || "-"}</td>
-                  <td className="py-2">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] ${
-                        t.status === "active"
-                          ? "bg-success/15 text-emerald-400"
-                          : t.status === "temporarily_lost"
-                          ? "bg-warning/15 text-amber-400"
-                          : "bg-white/10 text-secondary"
+      {/* Main Split Table + Inline Drawer */}
+      <div className={`grid grid-cols-1 ${selected ? "xl:grid-cols-12" : ""} gap-5 items-start`}>
+        <div className={`${selected ? "xl:col-span-8" : ""} vt-card p-5 overflow-x-auto`}>
+          {filtered.length === 0 ? (
+            <p className="text-sm text-secondary py-10 text-center">No tracking sessions recorded yet.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="text-muted text-[10.5px] font-bold uppercase tracking-wider border-b border-border">
+                <tr>
+                  <th className="text-left pb-3">Camera</th>
+                  <th className="text-left pb-3">Session</th>
+                  <th className="text-left pb-3">Track ID</th>
+                  <th className="text-left pb-3">First Seen</th>
+                  <th className="text-left pb-3">Last Seen</th>
+                  <th className="text-left pb-3">Duration</th>
+                  <th className="text-left pb-3">Zone</th>
+                  <th className="text-left pb-3">Status</th>
+                  <th className="text-right pb-3">Entries</th>
+                  <th className="text-right pb-3">Exits</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((t) => {
+                  const isSel =
+                    selected &&
+                    selected.camera_id === t.camera_id &&
+                    selected.session_id === t.session_id &&
+                    selected.track_id === t.track_id;
+                  return (
+                    <tr
+                      key={`${t.camera_id}-${t.session_id}-${t.track_id}`}
+                      onClick={() => openDetail(t)}
+                      className={`border-b border-border/60 last:border-none cursor-pointer transition ${
+                        isSel ? "bg-bg shadow-[inset_3px_0_0_#E84C1E]" : "hover:bg-bg/70"
                       }`}
                     >
-                      {t.status}
-                    </span>
-                  </td>
-                  <td className="py-2 text-right font-mono text-xs text-emerald-400">{t.entries ?? 0}</td>
-                  <td className="py-2 text-right font-mono text-xs text-amber-400">{t.exits ?? 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+                      <td className="py-3 text-xs font-medium text-text">{camMap[t.camera_id] || t.camera_id.slice(0, 8)}</td>
+                      <td className="py-3 text-[11px] font-mono text-muted">{t.session_id?.slice(0, 8)}</td>
+                      <td className="py-3 font-mono font-bold text-xs text-text">#{t.track_id}</td>
+                      <td className="py-3 text-xs font-mono text-secondary">{t.first_seen ? new Date(t.first_seen).toLocaleTimeString() : "-"}</td>
+                      <td className="py-3 text-xs font-mono text-secondary">{t.last_seen ? new Date(t.last_seen).toLocaleTimeString() : "-"}</td>
+                      <td className="py-3 text-xs font-mono tabular-nums">{Math.round(t.visible_duration_seconds || 0)}s</td>
+                      <td className="py-3 text-xs">
+                        {t.current_zone ? (
+                          <span className="px-2 py-0.5 rounded-full bg-elevated border border-border text-[11px] text-text">
+                            {t.current_zone}
+                          </span>
+                        ) : (
+                          <span className="text-muted">—</span>
+                        )}
+                      </td>
+                      <td className="py-3">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                            t.status === "active"
+                              ? "bg-success/10 text-success"
+                              : t.status === "temporarily_lost"
+                              ? "bg-warning/10 text-warning"
+                              : "bg-elevated text-secondary"
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              t.status === "active"
+                                ? "bg-success"
+                                : t.status === "temporarily_lost"
+                                ? "bg-warning"
+                                : "bg-muted"
+                            }`}
+                          />
+                          {t.status === "temporarily_lost" ? "Temp. Lost" : t.status}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right font-mono text-xs text-success font-semibold">{t.entries ?? 0}</td>
+                      <td className="py-3 text-right font-mono text-xs text-warning font-semibold">{t.exits ?? 0}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
 
-      {selected && (
-        <div className="fixed inset-0 bg-black/60 z-40 flex justify-end" onClick={() => setSelected(null)}>
-          <div className="w-full max-w-md bg-sidebar border-l border-border p-5 overflow-y-auto space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Anonymous Track #{selected.track_id}</h3>
-              <button onClick={() => setSelected(null)} className="p-1 rounded hover:bg-elevated">
+        {selected && (
+          <div className="xl:col-span-4 vt-card p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-base tracking-tight text-text">Person #{selected.track_id}</h3>
+                <div className="text-[11px] font-mono text-muted mt-0.5">
+                  SESSION: {selected.session_id?.slice(0, 12)}
+                </div>
+              </div>
+              <button
+                onClick={() => setSelected(null)}
+                className="p-1.5 rounded-full hover:bg-elevated text-secondary hover:text-text"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs text-secondary space-y-1">
-              <div>Camera: <span className="text-text">{camMap[selected.camera_id] || selected.camera_id}</span></div>
-              <div>Session: <span className="font-mono text-text">{selected.session_id}</span></div>
-              <div>Confidence: <span className="font-mono text-text">{Math.round((selected.confidence || 0) * 100)}%</span></div>
-              <div>Duration: <span className="font-mono text-text">{Math.round(selected.visible_duration_seconds || 0)}s</span></div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-xl bg-bg border border-border">
+                <div className="text-[10px] font-mono uppercase text-muted">Duration</div>
+                <div className="text-sm font-mono font-bold text-text mt-0.5">
+                  {Math.round(selected.visible_duration_seconds || 0)}s
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-bg border border-border">
+                <div className="text-[10px] font-mono uppercase text-muted">Confidence</div>
+                <div className="text-sm font-mono font-bold text-text mt-0.5">
+                  {Math.round((selected.confidence || 0) * 100)}%
+                </div>
+              </div>
             </div>
 
+            <p className="text-[11px] text-muted">Not a verified unique identity — session-scoped anonymous track.</p>
+
             <div>
-              <h4 className="text-xs font-semibold uppercase text-secondary mb-2">Line Crossings</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-secondary mb-2">Line Crossings</h4>
               {events.crossings.length === 0 ? (
-                <p className="text-xs text-secondary">No crossing events recorded.</p>
+                <p className="text-xs text-muted">No crossing events recorded.</p>
               ) : (
                 <ul className="space-y-1.5 text-xs">
                   {events.crossings.map((c) => (
-                    <li key={c.id} className="p-2 rounded bg-elevated/70 border border-border flex justify-between">
-                      <span className={c.direction === "entry" ? "text-emerald-400 font-medium" : "text-amber-400 font-medium"}>
+                    <li key={c.id} className="p-2.5 rounded-xl bg-bg border border-border flex justify-between">
+                      <span className={c.direction === "entry" ? "text-success font-semibold" : "text-warning font-semibold"}>
                         {c.direction.toUpperCase()}
                       </span>
-                      <span className="font-mono text-secondary">{c.timestamp ? new Date(c.timestamp).toLocaleString() : ""}</span>
+                      <span className="font-mono text-secondary">
+                        {c.timestamp ? new Date(c.timestamp).toLocaleString() : ""}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -170,15 +223,15 @@ export default function PeopleActivity() {
             </div>
 
             <div>
-              <h4 className="text-xs font-semibold uppercase text-secondary mb-2">Zone Visits</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-secondary mb-2">Zone Visits</h4>
               {events.zone_visits.length === 0 ? (
-                <p className="text-xs text-secondary">No zone visits recorded.</p>
+                <p className="text-xs text-muted">No zone visits recorded.</p>
               ) : (
                 <ul className="space-y-1.5 text-xs">
                   {events.zone_visits.map((v) => (
-                    <li key={v.id} className="p-2 rounded bg-elevated/70 border border-border space-y-0.5">
-                      <div className="font-medium">{v.zone_name}</div>
-                      <div className="text-secondary">
+                    <li key={v.id} className="p-2.5 rounded-xl bg-bg border border-border space-y-0.5">
+                      <div className="font-semibold text-text">{v.zone_name}</div>
+                      <div className="text-secondary font-mono text-[11px]">
                         {v.entered_at ? new Date(v.entered_at).toLocaleTimeString() : ""} →{" "}
                         {v.exited_at ? new Date(v.exited_at).toLocaleTimeString() : "still inside"}
                         {v.duration_seconds != null ? ` (${Math.round(v.duration_seconds)}s)` : ""}
@@ -189,8 +242,8 @@ export default function PeopleActivity() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

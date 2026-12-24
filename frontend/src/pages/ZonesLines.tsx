@@ -17,16 +17,16 @@ export default function ZonesLines() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight">Zones & Virtual Counting Lines</h2>
-          <p className="text-xs text-secondary">
-            Coordinates are stored normalized (0–1) and remain accurate across resolutions & window resizing.
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-text">Zones &amp; Counting Lines</h1>
+          <p className="text-xs sm:text-[13px] text-secondary mt-0.5">
+            Coordinates stored normalized (0–1) and remain accurate across resolutions &amp; window resizing.
           </p>
         </div>
         {cameras.length > 0 && (
           <select
-            className="px-3 py-1.5 rounded-lg bg-sidebar border border-border text-sm text-text"
+            className="px-3.5 py-2 rounded-full bg-card border border-border text-xs font-medium text-text shadow-sm focus:outline-none focus:border-primary"
             value={cameraId}
             onChange={(e) => setCameraId(e.target.value)}
           >
@@ -40,9 +40,9 @@ export default function ZonesLines() {
       </div>
 
       {!cameraId ? (
-        <div className="vt-card p-10 text-center border border-dashed border-border">
-          <p className="text-secondary text-sm mb-3">Add a camera first to draw counting lines and polygon zones.</p>
-          <Link to="/cameras" className="bg-primary text-zinc-950 font-semibold px-4 py-2 rounded-lg text-sm">
+        <div className="vt-card p-12 text-center border-dashed">
+          <p className="text-secondary text-sm mb-4">Add a camera first to draw counting lines and polygon zones.</p>
+          <Link to="/cameras" className="vt-btn-primary px-5 py-2 text-xs inline-block">
             Go to Cameras
           </Link>
         </div>

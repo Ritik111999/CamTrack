@@ -3,36 +3,74 @@
 @tailwind utilities;
 
 @layer base {
+  /* Daylight Aperture — Leica / Braun / Linear Light inspired */
   :root {
-    color-scheme: dark;
-    --vt-bg: #09090b;
-    --vt-surface: #0e0e11;
-    --vt-card: #141418;
-    --vt-elevated: #1b1b21;
-    --vt-border: #232329;
-    --vt-primary: #14b8a6;
-    --vt-success: #22c55e;
-    --vt-warning: #f59e0b;
-    --vt-danger: #f43f5e;
-    --vt-text: #f4f4f5;
-    --vt-secondary: #a1a1aa;
-    --vt-muted: #71717a;
+    color-scheme: light;
+    --vt-bg: #f4f2ec;
+    --vt-bg-rgb: 244 242 236;
+    --vt-surface: #ffffff;
+    --vt-surface-rgb: 255 255 255;
+    --vt-card: #ffffff;
+    --vt-card-rgb: 255 255 255;
+    --vt-elevated: #efede7;
+    --vt-elevated-rgb: 239 237 231;
+    --vt-border: #e5e0d6;
+    --vt-border-rgb: 229 224 214;
+    --vt-stage: #141312;
+    --vt-stage-rgb: 20 19 18;
+    --vt-ink: #171614;
+    --vt-ink-rgb: 23 22 20;
+    --vt-primary: #e84c1e;
+    --vt-primary-rgb: 232 76 30;
+    --vt-primary-hover: #d44116;
+    --vt-primary-hover-rgb: 212 65 22;
+    --vt-success: #15803d;
+    --vt-success-rgb: 21 128 61;
+    --vt-warning: #d97706;
+    --vt-warning-rgb: 217 119 6;
+    --vt-danger: #dc2626;
+    --vt-danger-rgb: 220 38 38;
+    --vt-text: #171614;
+    --vt-text-rgb: 23 22 20;
+    --vt-secondary: #6e6a63;
+    --vt-secondary-rgb: 110 106 99;
+    --vt-muted: #8a857c;
+    --vt-muted-rgb: 138 133 124;
   }
 
-  :root[data-theme="light"] {
-    color-scheme: light;
-    --vt-bg: #f5f5f3;
-    --vt-surface: #ffffff;
-    --vt-card: #ffffff;
-    --vt-elevated: #efefec;
-    --vt-border: #e4e4e0;
-    --vt-primary: #0d9488;
-    --vt-success: #16a34a;
-    --vt-warning: #d97706;
-    --vt-danger: #e11d48;
-    --vt-text: #18181b;
-    --vt-secondary: #52525b;
-    --vt-muted: #71717a;
+  /* Optional Night Aperture fallback */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --vt-bg: #11100f;
+    --vt-bg-rgb: 17 16 15;
+    --vt-surface: #181715;
+    --vt-surface-rgb: 24 23 21;
+    --vt-card: #1d1c19;
+    --vt-card-rgb: 29 28 25;
+    --vt-elevated: #262420;
+    --vt-elevated-rgb: 38 36 32;
+    --vt-border: #312e29;
+    --vt-border-rgb: 49 46 41;
+    --vt-stage: #0a0a09;
+    --vt-stage-rgb: 10 10 9;
+    --vt-ink: #f4f2ec;
+    --vt-ink-rgb: 244 242 236;
+    --vt-primary: #f05a2c;
+    --vt-primary-rgb: 240 90 44;
+    --vt-primary-hover: #ff6c3f;
+    --vt-primary-hover-rgb: 255 108 63;
+    --vt-success: #22c55e;
+    --vt-success-rgb: 34 197 94;
+    --vt-warning: #f59e0b;
+    --vt-warning-rgb: 245 158 11;
+    --vt-danger: #f43f5e;
+    --vt-danger-rgb: 244 63 94;
+    --vt-text: #f4f2ec;
+    --vt-text-rgb: 244 242 236;
+    --vt-secondary: #a8a39a;
+    --vt-secondary-rgb: 168 163 154;
+    --vt-muted: #78736b;
+    --vt-muted-rgb: 120 115 107;
   }
 
   body {
@@ -51,20 +89,30 @@
 
 @layer components {
   .glass {
-    background: color-mix(in srgb, var(--vt-card) 86%, transparent);
-    backdrop-filter: blur(12px);
+    background: color-mix(in srgb, var(--vt-card) 92%, transparent);
+    backdrop-filter: blur(14px);
     border: 1px solid var(--vt-border);
+    box-shadow: 0 2px 12px rgba(23, 22, 20, 0.04);
   }
 
   .vt-card {
     background-color: var(--vt-card);
     border: 1px solid var(--vt-border);
-    border-radius: 0.875rem;
+    border-radius: 1.125rem;
+    box-shadow: 0 1px 2px rgba(23, 22, 20, 0.03), 0 6px 20px rgba(23, 22, 20, 0.03);
   }
 
   .vt-grid-bg {
-    background-image: radial-gradient(circle at 1px 1px, rgba(161, 161, 170, 0.14) 1px, transparent 0);
+    background-image: radial-gradient(circle at 1px 1px, rgba(110, 106, 99, 0.16) 1px, transparent 0);
     background-size: 24px 24px;
+  }
+
+  .vt-btn-primary {
+    @apply bg-primary hover:bg-primary-hover text-white font-semibold rounded-full shadow-vermilion transition disabled:opacity-50;
+  }
+
+  .vt-btn-secondary {
+    @apply bg-card hover:bg-elevated text-text border border-border font-medium rounded-full transition disabled:opacity-50;
   }
 }
 
@@ -80,5 +128,5 @@
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: var(--vt-muted);
 }
