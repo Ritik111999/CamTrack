@@ -34,6 +34,8 @@ class IntelligenceConfigUpdate(BaseModel):
     show_ghost: Optional[bool] = None
     sahi_boost: Optional[bool] = None
     fatigue_enabled: Optional[bool] = None
+    show_commentary: Optional[bool] = None
+    llm_improv: Optional[bool] = None
     tailgate_window_s: Optional[float] = None
     line_rules: Optional[Dict[str, str]] = None
 
@@ -111,6 +113,12 @@ async def update_intelligence_config(
             }
     if payload.tailgate_window_s is not None:
         worker.tailgate_detector.window_seconds = max(0.3, min(10.0, float(payload.tailgate_window_s)))
+    if payload.show_commentary is not None:
+        worker.action_narrator.show_commentary = payload.show_commentary
+    if payload.llm_improv is not None:
+        worker.action_narrator.llm_enabled = payload.llm_improv
+        if payload.llm_improv:
+            worker.action_narrator._llm_available = None
     if payload.line_rules:
         for lid, mode in payload.line_rules.items():
             worker.wrong_way_detector.set_rule(lid, mode)

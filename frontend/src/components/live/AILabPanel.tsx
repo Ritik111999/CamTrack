@@ -220,6 +220,24 @@ export function AILabPanel({
         )}
 
         {/* Always-on plain-English Body Action & Scene Narration! */}
+        <div className="flex items-center justify-between pt-1 border-t border-border/70">
+          <span className="text-[10px] font-medium text-text">On-Video Roast Banner</span>
+          <ToggleBtn on={cfg.show_commentary !== false} onClick={() => patchCfg({ show_commentary: cfg.show_commentary === false })} />
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-medium text-text">
+            AI Improv ({state?.narration?.llm_available ? "llama3.2 live" : "local llama3.2"})
+          </span>
+          <ToggleBtn on={cfg.llm_improv !== false} onClick={() => patchCfg({ llm_improv: cfg.llm_improv === false })} />
+        </div>
+        {state?.narration?.live_comment?.text && (
+          <div className="rounded-md bg-ink text-bg px-2.5 py-1.5 text-[11px] font-semibold leading-snug">
+            <span className="text-primary mr-1 font-mono text-[9px] uppercase">
+              {state.narration.live_comment.source === "ai-improv" ? "AI IMPROV" : "LIVE"}
+            </span>
+            {state.narration.live_comment.text}
+          </div>
+        )}
         {(state?.narration?.actions || []).length > 0 && (
           <div className="space-y-1 pt-1 border-t border-border/70">
             <div className="text-[9px] font-semibold uppercase tracking-wider text-muted">Live Right Now</div>
@@ -232,11 +250,16 @@ export function AILabPanel({
           </div>
         )}
         {(state?.narration?.feed || []).length > 0 && (
-          <div className="space-y-1 pt-1 border-t border-border/70 max-h-28 overflow-y-auto">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-muted">Action Story Feed</div>
-            {(state.narration.feed || []).slice(0, 6).map((ev: any, idx: number) => (
+          <div className="space-y-1 pt-1 border-t border-border/70 max-h-32 overflow-y-auto">
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-muted">Roast Commentary Feed</div>
+            {(state.narration.feed || []).slice(0, 8).map((ev: any, idx: number) => (
               <div key={`${ev.ts}-${idx}`} className="text-[10px] text-secondary leading-snug">
-                • <span className="text-text">{ev.text}</span>
+                {ev.source === "ai-improv" ? (
+                  <span className="text-primary font-mono text-[9px] mr-1">[AI]</span>
+                ) : (
+                  <span className="mr-1">•</span>
+                )}
+                <span className="text-text">{ev.text}</span>
               </div>
             ))}
           </div>

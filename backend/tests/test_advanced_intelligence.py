@@ -222,3 +222,34 @@ def test_real_world_edge_cases_fist_roasts_and_sahi_dedup():
     kept = DetectionService.deduplicate_detections([d_yolo, d_sahi], prefer_ids={12})
     assert len(kept) == 1 and kept[0].track_id == 12
 
+
+def test_stare_prank_and_pointing_commentary():
+    from types import SimpleNamespace
+    from app.services.action_narrator import ActionNarrator
+    from app.services.hand_tracker import HandResult
+
+    an = ActionNarrator(llm_enabled=False)
+    # 1. Person staring straight at camera (centered nose between symmetric eyes)
+    kps_stare = [(0.0, 0.0, 0.0)] * 17
+    kps_stare[0] = (200, 150, 0.9)  # nose
+    kps_stare[1] = (225, 130, 0.9)  # l_eye
+    kps_stare[2] = (175, 130, 0.9)  # r_eye
+    kps_stare[3] = (255, 140, 0.8)  # l_ear
+    kps_stare[4] = (145, 140, 0.8)  # r_ear
+    det1 = SimpleNamespace(track_id=1, bbox=(140, 100, 280, 420), center=(210, 260))
+    an.update([det1], {1: {"posture": "seated", "color": "green", "speed_px_s": 0.0}}, lambda _: {"kps": kps_stare}, [], [], [], 640, 480, now=1.0)
+    an.update([det1], {1: {"posture": "seated", "color": "green", "speed_px_s": 0.0}}, lambda _: {"kps": kps_stare}, [], [], [], 640, 480, now=3.5)
+    assert any(e["category"] == "stare" for e in an.feed)
+
+    # 2. Someone sneaking directly behind #1
+    det2 = SimpleNamespace(track_id=2, bbox=(180, 80, 250, 260), center=(215, 170))
+    an.update([det1, det2], {1: {"posture": "seated"}, 2: {"posture": "standing"}}, lambda _: {}, [], [], [], 640, 480, now=5.0)
+    assert any(e["category"] == "prank" for e in an.feed)
+
+    # 3. Pointing right straight toward #3
+    det3 = SimpleNamespace(track_id=3, bbox=(450, 120, 560, 400), center=(505, 260))
+    h_point = HandResult(landmarks=[(260, 200)] * 21, bbox=(250, 180, 320, 260), gesture="Point Right", english="Snitching on the right side!", fingers_up=1)
+    an.update([det3], {3: {"posture": "standing"}}, lambda _: {}, [], [], [h_point], 640, 480, now=8.0)
+    assert any("snitch" in e["text"].lower() or "pointing" in e["text"].lower() for e in an.feed)
+
+

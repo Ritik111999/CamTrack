@@ -1959,6 +1959,31 @@ class CameraWorker:
                 cv2.circle(out, (px, py), 8, (11, 158, 245), 2, cv2.LINE_AA)
                 cv2.putText(out, f"Ghost #{g.track_id} ({g.age_seconds}s)", (px + 10, max(18, py)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (11, 158, 245), 1, cv2.LINE_AA)
 
+        # Floating live commentary ticker pill right on the video canvas!
+        # (Auto-scales to fit cleanly & stays out of the way of active hand-sign subtitle banner)
+        lc = (self._last_narration or {}).get("live_comment")
+        if self.action_narrator.show_commentary and lc and not (self.show_hands and self._last_hands):
+            c_txt = lc["text"]
+            is_ai = lc.get("source") == "ai-improv"
+            prefix = "AI LIVE: " if is_ai else "LIVE: "
+            full_line = prefix + c_txt
+            max_cw = max(160, w - 48)
+            fsc, fth = 0.56, 2
+            (ctw, cth), _ = cv2.getTextSize(full_line, cv2.FONT_HERSHEY_SIMPLEX, fsc, fth)
+            if ctw > max_cw:
+                fsc = max(0.35, fsc * (max_cw / float(ctw)))
+                fth = 1 if fsc < 0.48 else 2
+                (ctw, cth), _ = cv2.getTextSize(full_line, cv2.FONT_HERSHEY_SIMPLEX, fsc, fth)
+            cbw, cbh = min(w - 16, ctw + 30), cth + 18
+            cbx = max(8, (w - cbw) // 2)
+            cby = max(8, h - cbh - 16)
+            cl = out.copy()
+            cv2.rectangle(cl, (cbx, cby), (cbx + cbw, cby + cbh), (20, 20, 24), -1)
+            cv2.addWeighted(cl, 0.84, out, 0.16, 0, out)
+            accent = (30, 76, 232) if is_ai else (11, 158, 245)  # vermilion for AI improv, amber for instant
+            cv2.rectangle(out, (cbx, cby), (cbx + 4, cby + cbh), accent, -1)
+            cv2.putText(out, full_line, (cbx + 14, cby + cth + 8), cv2.FONT_HERSHEY_SIMPLEX, fsc, (250, 250, 248), fth, cv2.LINE_AA)
+
         # Compact Obsidian Graphite LIVE / FOCUS pill inside top-left of frame (#141418 BGR)
         visible = self._last_visible_count
         if self.focus_only and self.tracked_ids:
@@ -2016,6 +2041,8 @@ class CameraWorker:
                 "show_ghost": self.show_ghost,
                 "sahi_boost": self.sahi_boost,
                 "fatigue_enabled": self.fatigue_enabled,
+                "show_commentary": self.action_narrator.show_commentary,
+                "llm_improv": self.action_narrator.llm_enabled,
                 "tailgate_window_s": self.tailgate_detector.window_seconds,
                 "line_rules": dict(self.wrong_way_detector.rules),
             },
