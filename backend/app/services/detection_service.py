@@ -486,6 +486,7 @@ class DetectionService:
         self._full_pose_cache: List[dict] = []
         self._full_pose_ts: float = -10.0
         self._pose_fusion_tracks: Dict[int, Tuple[Tuple[float, float, float, float], float]] = {}  # id -> (bbox, ts)
+        self._recent_yolo_boxes: Dict[int, Tuple[Tuple[float, float, float, float], float]] = {}  # tid -> (bbox, ts)
         self._next_pose_fusion_id: int = 9001
         self._posture_history: Dict[int, Dict[str, float]] = {}  # track_id -> {'min': sh_y_norm, 'max': sh_y_norm}
         self._context_items: List[Tuple[int, Tuple[float, float, float, float], float]] = []
@@ -742,6 +743,65 @@ class DetectionService:
             out[det.track_id] = info
         return out
 
+    @staticmethod
+    def deduplicate_detections(
+        detections: List["Detection"],
+        prefer_ids: Optional[set] = None,
+    ) -> List["Detection"]:
+        """Merge/suppress duplicate split boxes covering the same physical person
+        (e.g. face/head-only box #53 inside full-body edge box #25, OR #84 overlapping #22)
+        WITHOUT suppressing distinct people standing/sitting behind another person."""
+        if len(detections) <= 1:
+            return detections
+        pref = prefer_ids or set()
+        suppressed = set()
+        for i in range(len(detections)):
+            if i in suppressed:
+                continue
+            a = detections[i]
+            aa = max((a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]), 1.0)
+            for j in range(i + 1, len(detections)):
+                if j in suppressed:
+                    continue
+                b = detections[j]
+                ba = max((b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]), 1.0)
+                small, big, s_idx, b_idx = (a, b, i, j) if aa <= ba else (b, a, j, i)
+                bw_big = max(big.bbox[2] - big.bbox[0], 1.0)
+                bh_big = max(big.bbox[3] - big.bbox[1], 1.0)
+                cont = _containment(small.bbox, big.bbox)
+                iou = _iou(small.bbox, big.bbox)
+                same_top = abs(small.bbox[1] - big.bbox[1]) <= bh_big * 0.16
+                same_cx = abs(small.center[0] - big.center[0]) <= bw_big * 0.42
+                same_left = abs(small.bbox[0] - big.bbox[0]) <= bw_big * 0.14
+                same_right = abs(small.bbox[2] - big.bbox[2]) <= bw_big * 0.14
+                # Case 1: Split head/face/arm duplicate tightly contained inside full-body box
+                is_split_subbox = cont >= 0.78 and same_top and (same_cx or same_left or same_right)
+                # Case 2: Heavy mutual overlap (same person jittering across 2 track IDs like #22/#84)
+                is_overlap_dup = iou >= 0.42 or (cont >= 0.88 and abs(small.center[1] - big.center[1]) <= bh_big * 0.25)
+                if not (is_split_subbox or is_overlap_dup):
+                    continue
+                # Preserve the established / lower-ID real YOLO track over a transient split or Pose-fusion box
+                a_rank = (
+                    0 if small.track_id >= 9000 else 1,
+                    1 if small.track_id in pref else 0,
+                    -small.track_id,
+                )
+                b_rank = (
+                    0 if big.track_id >= 9000 else 1,
+                    1 if big.track_id in pref else 0,
+                    -big.track_id,
+                )
+                # Drop the smaller duplicate, keeping the full-body bbox; if the smaller box owns the
+                # established ID (e.g. #22 inside #84), transplant the established ID onto the full box
+                # ONLY when they have heavy mutual overlap (not a tiny face-only box).
+                if is_overlap_dup and a_rank > b_rank and small.track_id < 9000:
+                    big.track_id = small.track_id
+                    big.confidence = max(big.confidence, small.confidence)
+                suppressed.add(s_idx)
+                if s_idx == i:
+                    break
+        return [d for idx, d in enumerate(detections) if idx not in suppressed]
+
     def fuse_missed_pose_detections(
         self,
         existing_dets: List["Detection"],
@@ -749,13 +809,19 @@ class DetectionService:
         session_id: str,
         frame_h: int,
         now: float,
-        min_conf: float = 0.48,
+        min_conf: float = 0.50,
     ) -> Tuple[List["Detection"], Dict[int, dict]]:
         """Recover slumped/dark/corner humans missed by YOLO detector using high-confidence
-        already-computed Pose detections (zero extra model inference, zero duplicate boxes!)."""
-        # Expire stale pose-fusion track slots (>1.5s unseen)
+        already-computed Pose detections — NEVER stealing IDs from active/recent YOLO tracks!"""
+        # Remember recent YOLO boxes (1.8s grace) so a 1-frame YOLO blink never spawns #9017 over #46
+        for d in existing_dets:
+            if d.track_id < 9000:
+                self._recent_yolo_boxes[d.track_id] = (d.bbox, now)
+        for yid in list(self._recent_yolo_boxes.keys()):
+            if (now - self._recent_yolo_boxes[yid][1]) > 1.8:
+                self._recent_yolo_boxes.pop(yid, None)
         for fid in list(self._pose_fusion_tracks.keys()):
-            if (now - self._pose_fusion_tracks[fid][1]) > 1.5:
+            if (now - self._pose_fusion_tracks[fid][1]) > 4.0:
                 self._pose_fusion_tracks.pop(fid, None)
 
         recovered: List[Detection] = []
@@ -772,15 +838,23 @@ class DetectionService:
             if head_sh < 2 and valid_all < 4:
                 continue
             pbox = p["bbox"]
-            # Skip any Pose box that already matches/overlaps an existing YOLO detection
-            if any(_iou(pbox, d.bbox) >= 0.25 or _containment(pbox, d.bbox) >= 0.55 for d in existing_dets):
+            pcx, pcy = (pbox[0] + pbox[2]) * 0.5, (pbox[1] + pbox[3]) * 0.5
+            # Skip any Pose box overlapping an active OR recently-seen YOLO detection
+            if any(
+                _iou(pbox, d.bbox) >= 0.18
+                or _containment(pbox, d.bbox) >= 0.45
+                or (d.bbox[0] <= pcx <= d.bbox[2] and d.bbox[1] <= pcy <= d.bbox[3])
+                for d in existing_dets
+            ):
                 continue
-            if any(_iou(pbox, r.bbox) >= 0.30 or _containment(pbox, r.bbox) >= 0.60 for r in recovered):
+            if any(_iou(pbox, r.bbox) >= 0.25 or _containment(pbox, r.bbox) >= 0.50 for r in recovered):
+                continue
+            if any(_iou(pbox, yb) >= 0.25 or _containment(pbox, yb) >= 0.50 for yb, _ in self._recent_yolo_boxes.values()):
                 continue
 
             # Assign stable track ID via IoU matching against recent pose-fusion slots
             best_fid = None
-            best_iou = 0.25
+            best_iou = 0.22
             for fid, (prev_box, _) in self._pose_fusion_tracks.items():
                 if fid in used_fusion_ids:
                     continue
@@ -1019,6 +1093,7 @@ class DetectionService:
         self._full_pose_cache.clear()
         self._full_pose_ts = -10.0
         self._pose_fusion_tracks.clear()
+        self._recent_yolo_boxes.clear()
         self._posture_history.clear()
         self._distractor_boxes.clear()
         self._context_items.clear()
@@ -1167,35 +1242,8 @@ class DetectionService:
                                 session_id=session_id,
                             )
                         )
-            # Suppress split upper-body duplicate detections sharing the EXACT same head/top edge
-            # (e.g. #55 upper-body box sitting 99% inside #36 full-body box with IoU=0.43 < 0.45).
-            # Does NOT suppress distinct people standing behind another person (different top edge / cx).
-            if len(detections) > 1:
-                suppressed_idx = set()
-                for i in range(len(detections)):
-                    if i in suppressed_idx:
-                        continue
-                    a = detections[i]
-                    aa = (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1])
-                    for j in range(i + 1, len(detections)):
-                        if j in suppressed_idx:
-                            continue
-                        b = detections[j]
-                        ba = (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1])
-                        small, big, s_idx, b_idx = (a, b, i, j) if aa <= ba else (b, a, j, i)
-                        bw_big = max(big.bbox[2] - big.bbox[0], 1.0)
-                        bh_big = max(big.bbox[3] - big.bbox[1], 1.0)
-                        if (
-                            _containment(small.bbox, big.bbox) >= 0.80
-                            and abs(small.bbox[1] - big.bbox[1]) <= bh_big * 0.12
-                            and abs(small.center[0] - big.center[0]) <= bw_big * 0.25
-                        ):
-                            # Always keep the larger full-body box so IDs don't collapse to half-body splits
-                            suppressed_idx.add(s_idx)
-                            if s_idx == i:
-                                break
-                if suppressed_idx:
-                    detections = [d for idx, d in enumerate(detections) if idx not in suppressed_idx]
+            # Suppress split head/upper-body/overlapping duplicate detections (same person counted twice!)
+            detections = self.deduplicate_detections(detections)
 
             # Prune smoothed cache for vanished tracks
             if len(self._smooth_boxes) > 200:

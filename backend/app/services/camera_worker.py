@@ -717,11 +717,13 @@ class CameraWorker:
                     frame, all_dets, now, max_age=p_age
                 )
                 fused_dets, fused_poses = self.detection_service.fuse_missed_pose_detections(
-                    all_dets, self.camera_id, self._session_id or "", h, now, min_conf=0.48
+                    all_dets, self.camera_id, self._session_id or "", h, now, min_conf=0.50
                 )
                 if fused_dets:
                     all_dets.extend(fused_dets)
                     full_poses.update(fused_poses)
+            # Final unified dedup pass: guarantees zero duplicate face/arm/body or YOLO+Pose pairs!
+            all_dets = self.detection_service.deduplicate_detections(all_dets, prefer_ids=self._confirmed_ids)
 
             # Precompute active ignore zone polygons (normalized) so detections whose CENTER
             # sits inside a user-drawn ignore mask (e.g. a Zoom/Meet monitor!) are truly excluded

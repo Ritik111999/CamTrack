@@ -348,3 +348,47 @@ def test_pose_fusion_recovers_dark_corner_person():
     # Subsequent frame keeps the exact same fusion track ID
     rec2, _ = ds.fuse_missed_pose_detections(existing, "c", "s", 624, now=1.2, min_conf=0.48)
     assert len(rec2) == 1 and rec2[0].track_id == 9001
+
+
+def test_deduplicate_edge_face_and_overlap_dups():
+    from app.services.detection_service import Detection, DetectionService
+
+    # Exact geometry from 1.02.00 PM recording:
+    # 1. Edge face-only duplicate #53 sitting inside full-body edge box #25 (same left=0, same top)
+    d25 = Detection(track_id=25, bbox=(0, 325, 138, 600), confidence=0.45, center=(69, 462), foot_point=(69, 600), camera_id="c", session_id="s")
+    d53 = Detection(track_id=53, bbox=(0, 325, 48, 442), confidence=0.32, center=(24, 383), foot_point=(24, 442), camera_id="c", session_id="s")
+    # 2. Overlapping duplicate #84 over established #22 (must keep #22 ID even if #84 has higher conf!)
+    d22 = Detection(track_id=22, bbox=(355, 330, 505, 480), confidence=0.56, center=(430, 405), foot_point=(430, 480), camera_id="c", session_id="s")
+    d84 = Detection(track_id=84, bbox=(352, 345, 560, 535), confidence=0.71, center=(456, 440), foot_point=(456, 535), camera_id="c", session_id="s")
+    # 3. Foreground #1 + distinct background person #76 behind #1 (MUST keep both!)
+    d1 = Detection(track_id=1, bbox=(382, 309, 828, 616), confidence=0.95, center=(605, 462), foot_point=(605, 616), camera_id="c", session_id="s")
+    d76 = Detection(track_id=76, bbox=(328, 290, 555, 615), confidence=0.84, center=(441, 452), foot_point=(441, 615), camera_id="c", session_id="s")
+
+    out = DetectionService.deduplicate_detections([d25, d53, d22, d84], prefer_ids={25, 22})
+    assert sorted(d.track_id for d in out) == [22, 25]
+
+    out_distinct = DetectionService.deduplicate_detections([d1, d76], prefer_ids={1, 76})
+    assert sorted(d.track_id for d in out_distinct) == [1, 76]
+
+
+def test_pose_fusion_respects_recent_yolo_grace():
+    from app.services.detection_service import Detection, DetectionService
+
+    ds = DetectionService()
+    kps_good = [(0.0, 0.0, 0.0)] * 17
+    kps_good[0] = (850, 385, 0.72)
+    kps_good[5] = (835, 420, 0.68)
+    kps_good[6] = (868, 420, 0.68)
+    # YOLO saw track #46 on far-right at t=1.0s
+    d46 = Detection(track_id=46, bbox=(825, 365, 888, 530), confidence=0.52, center=(856, 447), foot_point=(856, 530), camera_id="c", session_id="s")
+    ds._full_pose_cache = [{"bbox": (828, 370, 884, 528), "kps": kps_good, "conf": 0.61}]
+    rec1, _ = ds.fuse_missed_pose_detections([d46], "c", "s", 624, now=1.0, min_conf=0.50)
+    assert rec1 == []
+
+    # At t=1.6s (0.6s later), YOLO blinks out for 1 frame -> Pose-fusion MUST NOT spawn #9001!
+    rec2, _ = ds.fuse_missed_pose_detections([], "c", "s", 624, now=1.6, min_conf=0.50)
+    assert rec2 == []
+
+    # After grace expires (t=3.5s, 2.5s absent), Pose-fusion recovers the person cleanly!
+    rec3, _ = ds.fuse_missed_pose_detections([], "c", "s", 624, now=3.5, min_conf=0.50)
+    assert len(rec3) == 1 and rec3[0].track_id == 9001
