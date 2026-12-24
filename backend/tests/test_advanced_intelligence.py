@@ -143,3 +143,52 @@ def test_hand_sign_english_translator_and_combos():
 def test_export_graceful_missing_dep():
     res = export_optimized_model("yolov8n.pt", "coreml")
     assert isinstance(res, dict) and "ok" in res
+
+
+def test_funny_hand_signs_and_action_narrator():
+    from types import SimpleNamespace
+    from app.services.action_narrator import ActionNarrator
+
+    # Middle Finger & Double Middle
+    lm = [(0.5, 0.5)] * 21
+    g, eng = classify_hand_sign_english(lm, [12], "1 Fingers")
+    assert g == "Middle Finger" and "middle finger" in eng.lower()
+
+    h1 = HandResult(landmarks=[(100, 150)] * 21, gesture="Middle Finger", fingers_up=1)
+    h2 = HandResult(landmarks=[(320, 150)] * 21, gesture="Middle Finger", fingers_up=1)
+    combo = detect_two_hand_combo([h1, h2], 640, 360)
+    assert combo is not None and combo[0] == "Double Middle"
+
+    # Loser L (index straight up, thumb out sideways)
+    lm_l = [(0.5, 0.6)] * 21
+    lm_l[4] = (0.28, 0.58)
+    lm_l[5] = (0.48, 0.50); lm_l[8] = (0.48, 0.22)
+    gl, engl = classify_hand_sign_english(lm_l, [4, 8], "2 Fingers")
+    assert gl == "Loser L" and "Take the L" in engl
+
+    # Chef's Kiss (all 5 fingertips bunched high above wrist)
+    lm_ck = [(0.5, 0.85)] * 21
+    for tip in (4, 8, 12, 16, 20):
+        lm_ck[tip] = (0.50, 0.22)
+    lm_ck[9] = (0.50, 0.50)
+    gc, engc = classify_hand_sign_english(lm_ck, [4, 8, 12, 16, 20], "Open Palm")
+    assert gc == "Chef's Kiss" and "Magnifico" in engc
+
+    # ActionNarrator: sitting on chair with laptop + transition to standing + door heading!
+    an = ActionNarrator()
+    det = SimpleNamespace(track_id=1, bbox=(100, 100, 260, 420), center=(180, 260))
+    items = [(56, (100, 220, 260, 420), 0.9), (63, (120, 250, 230, 340), 0.9)]  # chair + laptop
+    out = an.update([det], {1: {"posture": "seated", "speed_px_s": 0.0}}, lambda _: {}, items, [], [], 640, 480, now=1.0)
+    assert any("laptop" in a["english"].lower() for a in out["actions"])
+
+    # Standing up transition generates instant story event
+    an.update([det], {1: {"posture": "standing", "speed_px_s": 5.0}}, lambda _: {}, items, [], [], 640, 480, now=2.0)
+    assert any("stood up" in e["text"].lower() for e in an.feed)
+
+    # Walking toward Main Door
+    door_line = SimpleNamespace(enabled=True, name="Main Door", point_a=(0.8, 0.2), point_b=(0.8, 0.8))
+    for i in range(6):
+        d_move = SimpleNamespace(track_id=2, bbox=(100 + i * 25, 100, 200 + i * 25, 400), center=(150 + i * 25, 250))
+        out_m = an.update([d_move], {2: {"posture": "standing", "speed_px_s": 45.0}}, lambda _: {}, [], [door_line], [], 640, 480, now=3.0 + i * 0.2)
+    assert any("Main Door" in a["english"] for a in out_m["actions"])
+

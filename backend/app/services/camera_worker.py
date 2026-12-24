@@ -17,6 +17,7 @@ import numpy as np
 
 from app.config import settings
 from app.core.logging import get_logger
+from app.services.action_narrator import ActionNarrator
 from app.services.alert_service import AlertRule, AlertService
 from app.services.clip_recorder import ClipRecorder
 from app.services.counting_service import CountingService
@@ -267,6 +268,8 @@ class CameraWorker:
         self.open_vocab = OpenVocabDetector(check_interval=0.85)
         self.click_tracker = ClickSegmentTracker()
         self.vlm_service = LocalVLMService()
+        self.action_narrator = ActionNarrator()
+        self._last_narration: dict = {"actions": [], "feed": []}
 
         # Feature toggles (ALL heavy/opt-in modules stay OFF by default for max FPS & privacy)
         self.privacy_mode: str = "off"  # off | head_blur | full_blur | pixelate | silhouette
@@ -1330,6 +1333,20 @@ class CameraWorker:
                     ]
             self.queue_metrics.update(q_members, now)
 
+            # Live plain-English Body Action & Scene Narrator (zero extra model!)
+            # Combines posture transitions, chair/laptop/phone/cup context, door heading, poses & hand signs
+            self._last_narration = self.action_narrator.update(
+                detections=confirmed_dets,
+                track_meta=self._track_meta,
+                pose_attrs_fn=self.detection_service.get_pose_attrs,
+                context_items=self.detection_service.get_context_items(),
+                lines=self.lines,
+                hands=self._last_hands,
+                width=w,
+                height=h,
+                now=now,
+            )
+
             annotated = self._draw_overlays(frame, display_dets, now, display_tentative)
             self.clip_recorder.push_frame(annotated, now)
             with self._frame_lock:
@@ -1550,8 +1567,10 @@ class CameraWorker:
                 if crossing.direction in {"entry", "exit"}:
                     if crossing.direction == "entry":
                         self.entries_count += 1
+                        self.action_narrator.push_event(f"Person #{det.track_id} entered through {line.name}!", "door", crossing.timestamp, det.track_id, cooldown=2.0)
                     else:
                         self.exits_count += 1
+                        self.action_narrator.push_event(f"Person #{det.track_id} exited through {line.name}!", "door", crossing.timestamp, det.track_id, cooldown=2.0)
                     self.queue_metrics.mark_served(det.track_id, crossing.timestamp)
                     tg_ev = self.tailgate_detector.check(line.id, line.name, det.track_id, crossing.direction, crossing.timestamp)
                     if tg_ev:
@@ -1979,6 +1998,7 @@ class CameraWorker:
                 for g in self._last_ghosts
             ],
             "vlm_captions": list(self.vlm_service.captions)[:10],
+            "narration": self._last_narration,
         }
 
     def _emit_detection_update(self, now: float) -> None:

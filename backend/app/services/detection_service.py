@@ -1190,8 +1190,8 @@ class DetectionService:
                             with sem:
                                 aux = self.model.predict(
                                     frame,
-                                    classes=[24, 26, 28, 56, 63],
-                                    conf=0.42,
+                                    classes=[24, 26, 28, 39, 41, 56, 57, 63, 67, 73],
+                                    conf=0.38,
                                     iou=0.5,
                                     imgsz=min(self.image_size, 640),
                                     device=self.device,
@@ -1203,10 +1203,10 @@ class DetectionService:
                                 acl = aux[0].boxes.cls.cpu().numpy().astype(int)
                                 for ab, ac, ac_id in zip(axy, acf, acl):
                                     b4 = (float(ab[0]), float(ab[1]), float(ab[2]), float(ab[3]))
-                                    # Only treat bags/luggage as person distractors — chairs/laptops overlap real seated humans!
+                                    # Only treat bags/luggage as person distractors — chairs/laptops/phones overlap real seated humans!
                                     if ac_id in {24, 26, 28}:
                                         fresh_d.append((*b4, float(ac)))
-                                    if ac_id in {24, 26, 28, 63}:
+                                    if ac_id in {24, 26, 28, 39, 41, 56, 57, 63, 67, 73}:
                                         fresh_items.append((int(ac_id), b4, float(ac)))
                         except Exception:
                             pass

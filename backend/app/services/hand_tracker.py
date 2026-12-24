@@ -47,37 +47,49 @@ class HandResult:
 
 # Fun, engaging plain-English meanings for every recognized sign & combo!
 SIGN_MEANINGS: Dict[str, str] = {
-    "Open Palm": "Hello! / Stop!",
-    "Wave": "Hi there! Waving!",
-    "Fist": "Ready! Boom!",
-    "Thumbs Up": "Awesome! Yes!",
-    "Thumbs Down": "Nope! Not good!",
+    "Open Palm": "Hello! / High five!",
+    "Wave": "Hi there! Waving hello!",
+    "Fist": "Boom! Ready to go!",
+    "Thumbs Up": "Awesome! Approved!",
+    "Thumbs Down": "Nope! Not today!",
+    "Meh Thumb": "Eh... kinda meh!",
     "Thumb": "Got it!",
     "Peace": "Peace & Victory!",
     "OK": "Perfect! A-OK!",
-    "Rock": "Rock On! Yeah!",
+    "Rock": "Rock On! Let's party!",
     "I Love You": "I love you!",
-    "Call Me": "Call me maybe!",
-    "Finger Heart": "Sending love!",
+    "Call Me": "Call me maybe! / Shaka!",
+    "Finger Heart": "Sending mini love!",
+    "Chef's Kiss": "Magnifico! Chef's kiss!",
+    "Crossed Fingers": "Fingers crossed! Good luck!",
+    "Loser L": "Take the L! Classic!",
     "Pinch": "Just a tiny bit!",
     "Finger Gun": "Pew pew! Gotcha!",
     "Point": "Look there!",
     "Point Up": "Look up! / Wait a sec!",
     "Point Down": "Look down here!",
-    "Point Left": "Look left!",
-    "Point Right": "Look right!",
-    "Pinky Promise": "I promise!",
+    "Point Left": "Over to the left!",
+    "Point Right": "Over to the right!",
+    "Pinky Promise": "I promise! Pinky swear!",
+    "Ring Flex": "Fancy ring flex!",
     "Vulcan": "Live long & prosper!",
     "Three": "Three!",
     "Four": "Four!",
-    "Spicy Sign": "Whoa! Keep it friendly!",
+    "Middle Finger": "Whoa! Spicy middle finger!",
+    "Spicy Sign": "Whoa! Spicy middle finger!",
     # Two-hand combos
+    "Double Middle": "DOUBLE spicy! Maximum attitude!",
+    "Double Thumbs Up": "BIG approval! Double yes!",
+    "Double Thumbs Down": "BIG nope! Double fail!",
+    "Double Rock": "FULL rockstar mode!",
+    "Double Peace": "Double victory vibes!",
+    "Boxing Ready": "Ready to rumble!",
+    "Time Out": "Time out! Take a break!",
     "Namaste": "Namaste! Thank you!",
-    "Double Peace": "Double victory!",
-    "Big Heart": "Big heart! Love it!",
-    "Hands Up": "Both hands up!",
-    "Applause": "Bravo! Clapping!",
-    "Stop Cross": "Stop! Do not enter!",
+    "Big Heart": "Big heart! Sending love!",
+    "Hands Up": "Both hands up! Yay / Surrender!",
+    "Applause": "Bravo! Round of applause!",
+    "Stop Cross": "STOP! Do not enter!",
     "Hand": "Hand detected",
 }
 
@@ -101,6 +113,17 @@ def classify_hand_sign_english(
     n = len(raised)
     rset = set(raised)
 
+    # Check Italian / Chef's Kiss: all 5 fingertips tightly bunched above the wrist!
+    tips_spread = max(
+        dist(4, 8), dist(4, 12), dist(8, 12), dist(12, 16), dist(16, 20)
+    ) / ps
+    if tips_spread < 0.42 and pts[12][1] < pts[0][1] - 0.55 * ps:
+        return "Chef's Kiss", SIGN_MEANINGS["Chef's Kiss"]
+
+    # Check Crossed Fingers: index & middle raised very close/crossed
+    if rset in ({8, 12}, {4, 8, 12}) and dist(8, 12) / ps < 0.22:
+        return "Crossed Fingers", SIGN_MEANINGS["Crossed Fingers"]
+
     # Preserve canonical core gestures expected by unit tests
     if gesture in {"Open Palm", "Fist", "OK", "Peace", "Rock"}:
         # Check Vulcan split for Open Palm
@@ -115,7 +138,7 @@ def classify_hand_sign_english(
     # 3-finger iconic signs
     if rset == {4, 8, 20}:
         return "I Love You", SIGN_MEANINGS["I Love You"]
-    if rset == {8, 12, 16}:
+    if rset in ({8, 12, 16}, {4, 8, 12}):
         return "Three", SIGN_MEANINGS["Three"]
     if rset == {8, 12, 16, 20}:
         return "Four", SIGN_MEANINGS["Four"]
@@ -129,6 +152,11 @@ def classify_hand_sign_english(
             return "Finger Heart", SIGN_MEANINGS["Finger Heart"]
         if tip_gap < 0.56:
             return "Pinch", SIGN_MEANINGS["Pinch"]
+        # Distinguish Loser "L" (index straight up, thumb sideways) vs Finger Gun (pointing horizontally)
+        idx_dx = abs(pts[8][0] - pts[5][0])
+        idx_dy = pts[5][1] - pts[8][1]  # positive when index points upward
+        if idx_dy > idx_dx * 1.35:
+            return "Loser L", SIGN_MEANINGS["Loser L"]
         return "Finger Gun", SIGN_MEANINGS["Finger Gun"]
 
     # Single-finger directional / expressive signs
@@ -138,11 +166,13 @@ def classify_hand_sign_english(
             return "Thumbs Up", SIGN_MEANINGS["Thumbs Up"]
         if dy > 0.10 * ps:
             return "Thumbs Down", SIGN_MEANINGS["Thumbs Down"]
-        return "Thumb", SIGN_MEANINGS["Thumb"]
+        return "Meh Thumb", SIGN_MEANINGS["Meh Thumb"]
     if rset == {20}:
         return "Pinky Promise", SIGN_MEANINGS["Pinky Promise"]
-    if rset == {12}:
-        return "Spicy Sign", SIGN_MEANINGS["Spicy Sign"]
+    if rset == {16}:
+        return "Ring Flex", SIGN_MEANINGS["Ring Flex"]
+    if rset == {12} or rset == {4, 12}:
+        return "Middle Finger", SIGN_MEANINGS["Middle Finger"]
     if rset == {8}:
         dx = pts[8][0] - pts[5][0]
         dy = pts[8][1] - pts[5][1]
@@ -176,15 +206,38 @@ def detect_two_hand_combo(hands: List[HandResult], width: int, height: int) -> O
     tip_idx_dist = float(np.hypot(a.landmarks[8][0] - b.landmarks[8][0], a.landmarks[8][1] - b.landmarks[8][1])) / ps
     tip_thumb_dist = float(np.hypot(a.landmarks[4][0] - b.landmarks[4][0], a.landmarks[4][1] - b.landmarks[4][1])) / ps
 
+    # Double Middle Finger!
+    if a.gesture in {"Middle Finger", "Spicy Sign"} and b.gesture in {"Middle Finger", "Spicy Sign"}:
+        return "Double Middle", SIGN_MEANINGS["Double Middle"]
+    # Double Thumbs Up / Down!
+    if a.gesture == "Thumbs Up" and b.gesture == "Thumbs Up":
+        return "Double Thumbs Up", SIGN_MEANINGS["Double Thumbs Up"]
+    if a.gesture == "Thumbs Down" and b.gesture == "Thumbs Down":
+        return "Double Thumbs Down", SIGN_MEANINGS["Double Thumbs Down"]
+    # Double Rock On!
+    if a.gesture in {"Rock", "Rock On"} and b.gesture in {"Rock", "Rock On"}:
+        return "Double Rock", SIGN_MEANINGS["Double Rock"]
+    # Double Peace!
+    if a.gesture == "Peace" and b.gesture == "Peace":
+        return "Double Peace", SIGN_MEANINGS["Double Peace"]
+    # Double Fist / Boxing Ready!
+    if a.gesture == "Fist" and b.gesture == "Fist" and palm_dist < 2.2:
+        return "Boxing Ready", SIGN_MEANINGS["Boxing Ready"]
+    # Time Out (T-sign): one flat vertical palm near the other flat horizontal palm
+    if a.fingers_up >= 4 and b.fingers_up >= 4:
+        a_dx = abs(a.landmarks[12][0] - a.landmarks[0][0])
+        a_dy = abs(a.landmarks[12][1] - a.landmarks[0][1])
+        b_dx = abs(b.landmarks[12][0] - b.landmarks[0][0])
+        b_dy = abs(b.landmarks[12][1] - b.landmarks[0][1])
+        perp = (a_dy > a_dx * 1.4 and b_dx > b_dy * 1.3) or (b_dy > b_dx * 1.4 and a_dx > a_dy * 1.3)
+        if perp and palm_dist < 1.35:
+            return "Time Out", SIGN_MEANINGS["Time Out"]
     # Big Heart: both thumbs touching near bottom + both index tips touching near top
     if tip_thumb_dist < 0.55 and tip_idx_dist < 0.55 and palm_dist >= 0.45:
         return "Big Heart", SIGN_MEANINGS["Big Heart"]
     # Namaste / Prayer: palms & wrists pressed together near chest/center
     if wrist_dist < 0.95 and palm_dist < 0.85 and a.fingers_up >= 4 and b.fingers_up >= 4:
         return "Namaste", SIGN_MEANINGS["Namaste"]
-    # Double Peace!
-    if a.gesture == "Peace" and b.gesture == "Peace":
-        return "Double Peace", SIGN_MEANINGS["Double Peace"]
     # Both Hands Up (raised high in frame)
     if a.fingers_up >= 4 and b.fingers_up >= 4 and am[1] < height * 0.42 and bm[1] < height * 0.42:
         return "Hands Up", SIGN_MEANINGS["Hands Up"]

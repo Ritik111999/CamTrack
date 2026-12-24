@@ -185,11 +185,11 @@ export function AILabPanel({
 
   return (
     <div className="space-y-2.5 text-xs">
-      {/* 1. FUN ENGLISH HAND SIGN TRANSLATOR */}
+      {/* 1. FUN ENGLISH HAND SIGN TRANSLATOR & LIVE ACTION NARRATOR */}
       <div className="p-2.5 rounded-lg bg-elevated/60 border border-border space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary flex items-center gap-1.5">
-            <Hand className="w-3.5 h-3.5 text-primary" /> Hand Sign Translator (EN)
+            <Hand className="w-3.5 h-3.5 text-primary" /> Signs & Live Action Narrator
           </span>
           <ToggleBtn on={Boolean(cfg.show_hands)} onClick={() => patchCfg({ show_hands: !cfg.show_hands })} />
         </div>
@@ -202,8 +202,8 @@ export function AILabPanel({
                   <div className="text-sm font-bold text-text mt-0.5">“{activeSign.english}”</div>
                 </>
               ) : (
-                <div className="text-[11px] text-muted">
-                  Show a sign: Wave, Peace, Thumbs Up, OK, I Love You, Call Me, Namaste, Big Heart, Rock On!
+                <div className="text-[10px] text-muted leading-snug">
+                  Try: Middle Finger, Double Middle, Peace, Thumbs Up/Down, Loser L, Chef’s Kiss, Crossed Fingers, Rock On, Call Me, Finger Heart, I Love You, Vulcan, Namaste, Big Heart, Time Out, Clap, Wave!
                 </div>
               )}
             </div>
@@ -217,6 +217,29 @@ export function AILabPanel({
               </div>
             )}
           </>
+        )}
+
+        {/* Always-on plain-English Body Action & Scene Narration! */}
+        {(state?.narration?.actions || []).length > 0 && (
+          <div className="space-y-1 pt-1 border-t border-border/70">
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-muted">Live Right Now</div>
+            {(state.narration.actions || []).map((a: any) => (
+              <div key={a.track_id} className="flex items-start justify-between gap-2 px-2 py-1 rounded bg-bg border border-border text-[10px]">
+                <span className="font-mono font-bold text-primary shrink-0">#{a.track_id}</span>
+                <span className="text-text flex-1">{a.english}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {(state?.narration?.feed || []).length > 0 && (
+          <div className="space-y-1 pt-1 border-t border-border/70 max-h-28 overflow-y-auto">
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-muted">Action Story Feed</div>
+            {(state.narration.feed || []).slice(0, 6).map((ev: any, idx: number) => (
+              <div key={`${ev.ts}-${idx}`} className="text-[10px] text-secondary leading-snug">
+                • <span className="text-text">{ev.text}</span>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
