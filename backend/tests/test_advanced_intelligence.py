@@ -241,15 +241,26 @@ def test_stare_prank_and_pointing_commentary():
     an.update([det1], {1: {"posture": "seated", "color": "green", "speed_px_s": 0.0}}, lambda _: {"kps": kps_stare}, [], [], [], 640, 480, now=3.5)
     assert any(e["category"] == "stare" for e in an.feed)
 
-    # 2. Someone sneaking directly behind #1
+    # 2. Moving person sneaking directly behind #1 triggers 'prank'; stationary coworker gets 'behind' (no spam!)
     det2 = SimpleNamespace(track_id=2, bbox=(180, 80, 250, 260), center=(215, 170))
-    an.update([det1, det2], {1: {"posture": "seated"}, 2: {"posture": "standing"}}, lambda _: {}, [], [], [], 640, 480, now=5.0)
-    assert any(e["category"] == "prank" for e in an.feed)
+    an.update([det1, det2], {1: {"posture": "seated", "speed_px_s": 0.0}, 2: {"posture": "standing", "speed_px_s": 0.0}}, lambda _: {}, [], [], [], 640, 480, now=5.0)
+    assert any(e["category"] == "behind" for e in an.feed)
+    assert not any(e["category"] == "prank" for e in an.feed)
+    # Now #2 actually moves behind #1 -> triggers prank once, NOT repeated on next second!
+    an.update([det1, det2], {1: {"posture": "seated", "speed_px_s": 0.0}, 2: {"posture": "standing", "speed_px_s": 35.0}}, lambda _: {}, [], [], [], 640, 480, now=6.0)
+    an.update([det1, det2], {1: {"posture": "seated", "speed_px_s": 0.0}, 2: {"posture": "standing", "speed_px_s": 35.0}}, lambda _: {}, [], [], [], 640, 480, now=7.0)
+    assert sum(1 for e in an.feed if e["category"] == "prank") == 1
 
-    # 3. Pointing right straight toward #3
+    # 3. Round-robin spotlight rotates fairly across multiple visible people (#1 then #2)
+    an.update([det1, det2], {1: {"posture": "seated", "color": "green"}, 2: {"posture": "standing", "color": "black"}}, lambda _: {}, [], [], [], 640, 480, now=15.0)
+    an.update([det1, det2], {1: {"posture": "seated", "color": "green"}, 2: {"posture": "standing", "color": "black"}}, lambda _: {}, [], [], [], 640, 480, now=23.0)
+    spot_ids = {e["track_id"] for e in an.feed if e["category"] == "spotlight"}
+    assert {1, 2}.issubset(spot_ids)
+
+    # 4. Pointing right straight toward #3
     det3 = SimpleNamespace(track_id=3, bbox=(450, 120, 560, 400), center=(505, 260))
     h_point = HandResult(landmarks=[(260, 200)] * 21, bbox=(250, 180, 320, 260), gesture="Point Right", english="Snitching on the right side!", fingers_up=1)
-    an.update([det3], {3: {"posture": "standing"}}, lambda _: {}, [], [], [h_point], 640, 480, now=8.0)
+    an.update([det3], {3: {"posture": "standing"}}, lambda _: {}, [], [], [h_point], 640, 480, now=26.0)
     assert any("snitch" in e["text"].lower() or "pointing" in e["text"].lower() for e in an.feed)
 
 

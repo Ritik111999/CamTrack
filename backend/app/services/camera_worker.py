@@ -1963,7 +1963,16 @@ class CameraWorker:
         # (Auto-scales to fit cleanly & stays out of the way of active hand-sign subtitle banner)
         lc = (self._last_narration or {}).get("live_comment")
         if self.action_narrator.show_commentary and lc and not (self.show_hands and self._last_hands):
-            c_txt = lc["text"]
+            c_txt = (
+                lc["text"]
+                .replace("—", " - ")
+                .replace("–", "-")
+                .replace("’", "'")
+                .replace("‘", "'")
+                .replace("“", '"')
+                .replace("”", '"')
+            )
+            c_txt = c_txt.encode("ascii", "ignore").decode("ascii").strip()
             is_ai = lc.get("source") == "ai-improv"
             prefix = "AI LIVE: " if is_ai else "LIVE: "
             full_line = prefix + c_txt

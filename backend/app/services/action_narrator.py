@@ -92,8 +92,10 @@ class ActionNarrator:
         self.llm_model: str = llm_model
         self._llm_busy: bool = False
         self._llm_last_ts: float = -10.0
-        self._llm_cooldown: float = 9.0
+        self._llm_cooldown: float = 8.0
         self._llm_available: Optional[bool] = None
+        self._spotlight_idx: int = 0
+        self._spotlight_ts: float = -10.0
         self._lock = threading.Lock()
 
     def push_event(
@@ -102,17 +104,19 @@ class ActionNarrator:
         category: str,
         now: float,
         track_id: Optional[int] = None,
-        cooldown: float = 3.0,
+        cooldown: float = 12.0,
         source: str = "live",
         show_banner: bool = True,
+        dedup_key: Optional[str] = None,
     ) -> None:
-        key = f"{category}:{track_id}:{text[:28]}"
+        # Dedup by stable semantic key (category + track_id), NEVER random opener text!
+        key = dedup_key or f"{category}:{track_id if track_id is not None else 'scene'}"
         with self._lock:
             if (now - self._last_event_ts.get(key, -99.0)) < cooldown:
                 return
             self._last_event_ts[key] = now
             if len(self._last_event_ts) > 160:
-                cutoff = now - 60.0
+                cutoff = now - 90.0
                 self._last_event_ts = {k: v for k, v in self._last_event_ts.items() if v >= cutoff}
             entry = {
                 "text": text,
@@ -122,8 +126,11 @@ class ActionNarrator:
                 "ts": now,
             }
             self.feed.appendleft(entry)
+            # Always let AI improv update banner immediately; throttle instant banner swaps to >= 4.5s
             if show_banner:
-                self.live_comment = {"text": text, "ts": now, "source": source, "category": category}
+                cur_lc = self.live_comment
+                if source == "ai-improv" or cur_lc is None or (now - cur_lc["ts"]) >= 4.5:
+                    self.live_comment = {"text": text, "ts": now, "source": source, "category": category}
 
     def _maybe_trigger_llm_improv(self, scene_summary: str, category: str, now: float) -> None:
         """Fire a non-blocking background call to local Ollama llama3.2 for genuinely fresh jokes!"""
@@ -371,6 +378,8 @@ class ActionNarrator:
             self._prev_area[tid] = 0.85 * prev_a + 0.15 * area
 
             pose_hit = self._pose_fun_action(kps, det.bbox)
+            side_lbl = "left side" if cx < width * 0.35 else ("right side" if cx > width * 0.65 else "center")
+            back_turned = bool(len(kps) >= 7 and kps[0][2] < 0.35 and (kps[5][2] > 0.35 or kps[6][2] > 0.35))
 
             cat = "idle"
             if pose_hit is not None:
@@ -401,12 +410,14 @@ class ActionNarrator:
                     code, english = "drinking", "Fueling up on coffee instead of fixing bugs!"
                 elif "book" in nearby_objs:
                     code, english = "reading", "Pretending to read! Big brain energy!"
+                elif back_turned:
+                    code, english = "back_turned", f"Locked into monitor ({side_lbl}), ignoring us!"
                 elif "chair" in nearby_objs:
                     code, english = "on_chair", "Glued to that chair like a permanent statue!"
                 elif "couch" in nearby_objs:
                     code, english = "on_couch", "Maximum couch potato mode unlocked!"
                 else:
-                    code, english = "seated", "Parked safely in low-power mode!"
+                    code, english = "seated", f"Parked in low-power mode ({side_lbl})!"
                 cat = "object" if nearby_objs else "idle"
             elif posture == "standing":
                 if "phone" in nearby_objs:
@@ -416,15 +427,16 @@ class ActionNarrator:
                 elif "backpack" in nearby_objs or "handbag" in nearby_objs:
                     code, english = "carrying", f"Ready to vanish with that {nearby_objs[0]}!"
                 else:
-                    code, english = "standing", "Just standing there like a loading screen..."
+                    code, english = "standing", f"Standing on the {side_lbl} like a loading screen..."
                 cat = "object" if nearby_objs else "idle"
+            elif back_turned:
+                code, english, cat = "back_turned", f"Back turned on the {side_lbl} - plotting secretly!", "idle"
+            elif "laptop" in nearby_objs:
+                code, english, cat = "laptop", "Pretending to type super fast on that laptop!", "object"
+            elif "phone" in nearby_objs:
+                code, english, cat = "phone", "Phone spotted! Productivity left the chat!", "object"
             else:
-                if "laptop" in nearby_objs:
-                    code, english, cat = "laptop", "Pretending to type super fast on that laptop!", "object"
-                elif "phone" in nearby_objs:
-                    code, english, cat = "phone", "Phone spotted! Productivity left the chat!", "object"
-                else:
-                    code, english, cat = "present", "Detected! Acting totally innocent!", "idle"
+                code, english, cat = "desk_focus", f"Deep in desk mode on the {side_lbl} - zero eye contact!", "idle"
 
             actions[tid] = {
                 "track_id": tid,
@@ -439,7 +451,7 @@ class ActionNarrator:
                 self._last_story_by_track[tid] = (code, now)
                 self.push_event(f"#{tid}: {english}", cat, now, tid, cooldown=5.0)
 
-        # 6. Sneaking / Pranking behind someone & Social gossip detection!
+        # 6. Sneaking / Pranking behind someone (ONLY when back person is genuinely moving or new!)
         if len(detections) >= 2:
             close_pairs = 0
             for i in range(len(detections)):
@@ -447,26 +459,52 @@ class ActionNarrator:
                     a, b = detections[i], detections[j]
                     aa = (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1])
                     ba = (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1])
+                    # Ignore tiny sub-screen ghosts (<1.2% of frame) when narrating pranks/huddles
+                    if min(aa, ba) < (width * height * 0.012):
+                        continue
                     back, front = (a, b) if aa < ba else (b, a)
                     front_w = max(front.bbox[2] - front.bbox[0], 1.0)
+                    back_spd = float(track_meta.get(back.track_id, {}).get("speed_px_s", 0.0))
                     dist = math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1])
-                    # Person directly behind another person (even standing behind a seated foreground person!)
                     behind_aligned = (
                         abs(back.center[0] - front.center[0]) < front_w * 0.55
                         and back.bbox[1] < front.bbox[1] + 55
                         and abs(back.center[1] - front.center[1]) < height * 0.28
                     )
-                    if behind_aligned:
+                    if behind_aligned and back_spd > 18.0:
                         close_pairs += 1
                         msg = _compose(f"#{back.track_id}", f"sneaking right behind #{front.track_id} like a prankster!")
-                        self.push_event(msg, "prank", now, back.track_id, cooldown=18.0)
-                        moment_for_llm = (f"Person #{back.track_id} appears to be sneaking/photobombing right behind Person #{front.track_id}", "prank")
+                        self.push_event(msg, "prank", now, back.track_id, cooldown=28.0, dedup_key=f"prank:{back.track_id}:{front.track_id}")
+                        moment_for_llm = (f"Person #{back.track_id} is moving/sneaking right behind Person #{front.track_id}", "prank")
+                    elif behind_aligned:
+                        close_pairs += 1
+                        msg = _compose(f"#{back.track_id}", f"camped quietly behind #{front.track_id} like a bodyguard!")
+                        self.push_event(msg, "behind", now, back.track_id, cooldown=32.0, dedup_key=f"behind:{back.track_id}:{front.track_id}")
                     elif dist < width * 0.14:
                         close_pairs += 1
                         if close_pairs == 1:
-                            self.push_event(f"#{a.track_id} & #{b.track_id} spotted gossiping instead of working!", "social", now, cooldown=20.0)
+                            self.push_event(f"#{a.track_id} & #{b.track_id} spotted gossiping instead of working!", "social", now, cooldown=28.0, dedup_key=f"social:{min(a.track_id,b.track_id)}:{max(a.track_id,b.track_id)}")
             if len(detections) >= 3 and close_pairs >= 2:
-                self.push_event(f"Emergency meeting! {len(detections)} suspects huddled together!", "social", now, cooldown=22.0)
+                self.push_event(f"Emergency meeting! {len(detections)} suspects huddled together!", "social", now, cooldown=35.0, dedup_key="huddle")
+
+        # 6b. Fair Round-Robin Spotlight across ALL visible people every ~7s!
+        # Guarantees EVERY person in the room (not just #2!) gets roasted naturally!
+        if detections and (now - self._spotlight_ts) >= 7.0:
+            self._spotlight_ts = now
+            ordered = sorted(detections, key=lambda d: d.track_id)
+            spot = ordered[self._spotlight_idx % len(ordered)]
+            self._spotlight_idx += 1
+            s_act = actions.get(spot.track_id, {})
+            s_color = track_meta.get(spot.track_id, {}).get("color", "unknown")
+            s_subj = _pick_subject(spot.track_id, s_color)
+            s_line = f"{s_subj}: {s_act.get('english', 'looking suspicious!')}"
+            self.push_event(s_line, "spotlight", now, spot.track_id, cooldown=14.0, dedup_key=f"spot:{spot.track_id}")
+            if not moment_for_llm:
+                room_brief = "; ".join(
+                    f"#{d.track_id} ({track_meta.get(d.track_id, {}).get('color', 'unknown')}): {actions.get(d.track_id, {}).get('english', 'present')}"
+                    for d in ordered[:4]
+                )
+                moment_for_llm = (f"Focus playfully on Person #{spot.track_id} ({s_color}). Full room: {room_brief}", "spotlight")
 
         # 7. Pointing jokingly at people or flashing spicy hand signs!
         if hands:
