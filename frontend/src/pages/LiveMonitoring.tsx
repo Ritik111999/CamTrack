@@ -21,6 +21,7 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Square as SingleIcon,
   Trash2,
@@ -32,11 +33,12 @@ import {
 import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from "recharts";
 import { toast } from "sonner";
 import { useCameraEvents } from "@/hooks/useCameraEvents";
-import { cameraService, trackService, zoneService } from "@/services/api";
+import { AILabPanel } from "@/components/live/AILabPanel";
+import { cameraService, intelligenceService, trackService, zoneService } from "@/services/api";
 import type { Camera, CameraStatus, OverlayConfig, Track } from "@/types";
 
 type Layout = "single" | "grid2x2" | "grid3x3" | "auto";
-type InspectorTab = "targets" | "events" | "motion" | "tune";
+type InspectorTab = "targets" | "events" | "motion" | "tune" | "ailab";
 
 type ZoneOcc = {
   id: string;
@@ -226,6 +228,11 @@ export default function LiveMonitoring() {
   const [sceneStats, setSceneStats] = useState<Record<string, SceneStat>>({});
   const [cropTick, setCropTick] = useState(Date.now());
   const [dragMaskMode, setDragMaskMode] = useState(false);
+  const [clickTrackMode, setClickTrackMode] = useState(false);
+  const [calibMode, setCalibMode] = useState(false);
+  const [calibPoints, setCalibPoints] = useState<number[][]>([]);
+  const [replayUrl, setReplayUrl] = useState<string | null>(null);
+  const [loadingReplay, setLoadingReplay] = useState(false);
   const [layout, setLayout] = useState<Layout>("single");
   const [showInspector, setShowInspector] = useState(true);
   const [tab, setTab] = useState<InspectorTab>("targets");
@@ -487,6 +494,20 @@ export default function LiveMonitoring() {
     }
   }
 
+  async function triggerInstantReplay() {
+    if (!focusedId) return;
+    setLoadingReplay(true);
+    try {
+      const r = await intelligenceService.instantReplay(focusedId);
+      setReplayUrl(cameraService.clipUrl(focusedId, r.data.filename));
+      toast.success(`Loaded ${r.data.duration_seconds}s instant replay`);
+    } catch (e: any) {
+      toast.error(e.response?.data?.detail || "Wait a moment for the 10s replay buffer to fill");
+    } finally {
+      setLoadingReplay(false);
+    }
+  }
+
   async function saveEventClip() {
     if (!focusedId) return;
     setSavingClip(true);
@@ -614,6 +635,16 @@ export default function LiveMonitoring() {
           </button>
 
           <button
+            onClick={triggerInstantReplay}
+            disabled={!focusedId || loadingReplay}
+            title="Instant -10s Rolling Replay"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ink text-bg hover:opacity-90 disabled:opacity-40 transition"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{loadingReplay ? "Loading…" : "-10s Replay"}</span>
+          </button>
+
+          <button
             disabled={savingClip || !focusedCam}
             onClick={saveEventClip}
             title="Save last 10 seconds as MP4 clip (C)"
@@ -660,6 +691,11 @@ export default function LiveMonitoring() {
                 scene={sceneStats[cam.id]}
                 dragMaskMode={dragMaskMode && cam.id === focusedId}
                 onMaskDone={() => setDragMaskMode(false)}
+                clickTrackMode={clickTrackMode && cam.id === focusedId}
+                onClickTrackDone={() => setClickTrackMode(false)}
+                calibMode={calibMode && cam.id === focusedId}
+                calibPoints={cam.id === focusedId ? calibPoints : []}
+                onAddCalibPoint={(pt) => setCalibPoints((prev) => (prev.length >= 4 ? prev : [...prev, pt]))}
                 selected={cam.id === focusedId}
                 onSelect={() => setFocusedId(cam.id)}
                 onChange={load}
@@ -672,12 +708,13 @@ export default function LiveMonitoring() {
         {showInspector && focusedCam && (
           <aside className="rounded-xl bg-card border border-border flex flex-col min-h-0 overflow-hidden">
             {/* Segmented Inspector Tabs */}
-            <div className="grid grid-cols-4 border-b border-border p-1 gap-1 bg-bg/70 shrink-0">
+            <div className="grid grid-cols-5 border-b border-border p-1 gap-1 bg-bg/70 shrink-0">
               {([
                 ["targets", Crosshair, "Targets"],
                 ["events", Activity, "Events"],
                 ["motion", Radio, "Motion"],
                 ["tune", SlidersHorizontal, "Tune"],
+                ["ailab", Sparkles, "AI Lab"],
               ] as Array<[InspectorTab, any, string]>).map(([id, Icon, label]) => (
                 <button
                   key={id}
@@ -1218,6 +1255,25 @@ export default function LiveMonitoring() {
                   </Link>
                 </div>
               )}
+
+              {tab === "ailab" && focusedId && (
+                <AILabPanel
+                  cameraId={focusedId}
+                  clickTrackMode={clickTrackMode}
+                  setClickTrackMode={(v) => {
+                    setClickTrackMode(v);
+                    if (v) { setDragMaskMode(false); setCalibMode(false); }
+                  }}
+                  calibMode={calibMode}
+                  setCalibMode={(v) => {
+                    setCalibMode(v);
+                    if (v) { setDragMaskMode(false); setClickTrackMode(false); }
+                  }}
+                  calibPoints={calibPoints}
+                  onClearCalibPoints={() => setCalibPoints([])}
+                  onReplay={triggerInstantReplay}
+                />
+              )}
             </div>
 
             {/* Subtle Footer Hint */}
@@ -1228,6 +1284,33 @@ export default function LiveMonitoring() {
           </aside>
         )}
       </div>
+
+      {/* Inline Instant -10s Replay Modal */}
+      {replayUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setReplayUrl(null)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-2xl bg-card border border-border overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
+              <div className="text-sm font-semibold text-text flex items-center gap-2">
+                <Film className="w-4 h-4 text-primary" /> Instant -10s Replay Buffer
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplayUrl(null)}
+                className="p-1 rounded-md hover:bg-elevated text-secondary hover:text-text"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <video src={replayUrl} controls autoPlay loop className="w-full max-h-[70vh] bg-stage" />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1248,6 +1331,11 @@ function ProCameraTile({
   scene,
   dragMaskMode,
   onMaskDone,
+  clickTrackMode,
+  onClickTrackDone,
+  calibMode,
+  calibPoints,
+  onAddCalibPoint,
   selected,
   onSelect,
   onChange,
@@ -1258,6 +1346,11 @@ function ProCameraTile({
   scene?: SceneStat;
   dragMaskMode?: boolean;
   onMaskDone?: () => void;
+  clickTrackMode?: boolean;
+  onClickTrackDone?: () => void;
+  calibMode?: boolean;
+  calibPoints?: number[][];
+  onAddCalibPoint?: (pt: number[]) => void;
   selected: boolean;
   onSelect: () => void;
   onChange: () => void;
@@ -1430,6 +1523,26 @@ function ProCameraTile({
       {/* Edge-to-Edge Video Stage */}
       <div
         ref={imgWrapRef}
+        onClick={async (e) => {
+          if (calibMode) {
+            e.stopPropagation();
+            const pt = toNorm(e.clientX, e.clientY);
+            onAddCalibPoint?.([pt.x, pt.y]);
+            return;
+          }
+          if (clickTrackMode) {
+            e.stopPropagation();
+            const pt = toNorm(e.clientX, e.clientY);
+            try {
+              const r = await intelligenceService.clickTrack(camera.id, { x: pt.x, y: pt.y, label: "Object" });
+              if (r.data.active) toast.success(`Locked object (${r.data.backend})`);
+              else toast.error(r.data.error || "Could not lock target");
+            } catch (err: any) {
+              toast.error(err.response?.data?.detail || "Click-to-track failed");
+            }
+            onClickTrackDone?.();
+          }
+        }}
         onMouseDown={(e) => {
           if (!dragMaskMode) return;
           e.stopPropagation();
@@ -1446,7 +1559,7 @@ function ProCameraTile({
           finishDragMask(e.clientX, e.clientY);
         }}
         className={`relative bg-stage flex-1 min-h-[260px] flex items-center justify-center overflow-hidden select-none ${
-          dragMaskMode ? "cursor-crosshair" : ""
+          dragMaskMode || clickTrackMode || calibMode ? "cursor-crosshair" : ""
         }`}
       >
         {isOnline || status?.status === "connecting" ? (
@@ -1471,6 +1584,25 @@ function ProCameraTile({
             Drag a box over any object to mask it
           </div>
         )}
+        {clickTrackMode && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-primary text-white text-[11px] font-semibold px-3 py-1 rounded-full shadow-lg">
+            Click any object on screen to lock & track it
+          </div>
+        )}
+        {calibMode && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-ink text-bg text-[11px] font-semibold px-3 py-1 rounded-full shadow-lg">
+            Click 4 floor corners (TL → TR → BR → BL): {(calibPoints?.length || 0)}/4
+          </div>
+        )}
+        {calibMode && (calibPoints || []).map((pt, idx) => (
+          <div
+            key={idx}
+            className="absolute w-4 h-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary border-2 border-white text-[9px] font-bold text-white flex items-center justify-center pointer-events-none"
+            style={{ left: `${pt[0] * 100}%`, top: `${pt[1] * 100}%` }}
+          >
+            {idx + 1}
+          </div>
+        ))}
         {dragStart && dragCur && (
           <div
             className="absolute border-2 border-dashed border-red-400 bg-danger/10 pointer-events-none"

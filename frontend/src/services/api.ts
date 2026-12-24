@@ -183,6 +183,30 @@ export const videoService = {
   outputUrl: (id: string) => `${API_BASE}/videos/jobs/${id}/output${getTokenParam()}`,
 };
 
+export const intelligenceService = {
+  state: (camera_id: string) => api.get<any>(`/intelligence/${camera_id}/state`),
+  updateConfig: (camera_id: string, patch: Record<string, unknown>) =>
+    api.patch<any>(`/intelligence/${camera_id}/config`, patch),
+  calibrate: (
+    camera_id: string,
+    payload: { points_norm?: number[][]; floor_width_m?: number; floor_height_m?: number; meter_per_pixel?: number | null; reset?: boolean }
+  ) => api.post<any>(`/intelligence/${camera_id}/calibrate`, payload),
+  suggestPrivacy: (camera_id: string) => api.post<{ suggestions: any[] }>(`/intelligence/${camera_id}/suggest-privacy`),
+  promptDetect: (camera_id: string, prompts: string[]) =>
+    api.post<any>(`/intelligence/${camera_id}/prompt-detect`, { prompts }),
+  clickTrack: (camera_id: string, payload: { x?: number; y?: number; label?: string; clear?: boolean }) =>
+    api.post<any>(`/intelligence/${camera_id}/click-track`, payload),
+  resetReps: (camera_id: string) => api.post<any>(`/intelligence/${camera_id}/reps/reset`),
+  vlmStatus: (camera_id: string) => api.get<any>(`/intelligence/${camera_id}/vlm/status`),
+  vlmDescribe: (camera_id: string, prompt?: string) =>
+    api.post<any>(`/intelligence/${camera_id}/vlm/describe`, { prompt }),
+  vlmAsk: (camera_id: string, prompt: string) =>
+    api.post<any>(`/intelligence/${camera_id}/vlm/ask`, { prompt }),
+  instantReplay: (camera_id: string) => api.post<any>(`/intelligence/${camera_id}/replay`),
+  exportModel: (camera_id: string, format: "onnx" | "coreml") =>
+    api.post<any>(`/intelligence/${camera_id}/export-model`, { format }),
+};
+
 export const systemService = {
   status: () => api.get<any>("/system/status"),
   getSettings: () => api.get<any>("/settings"),

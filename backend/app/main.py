@@ -13,6 +13,7 @@ from app.api.routes import (
     areas,
     auth,
     cameras,
+    intelligence,
     lines,
     reports,
     system,
@@ -57,6 +58,7 @@ app.add_middleware(
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
 api_router.include_router(cameras.router)
+api_router.include_router(intelligence.router)
 api_router.include_router(tracking.router)
 api_router.include_router(lines.router)
 api_router.include_router(zones.router)

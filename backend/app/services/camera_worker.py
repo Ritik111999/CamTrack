@@ -24,6 +24,19 @@ from app.services.detection_service import DetectionService, FrameResult
 from app.services.dwell_service import DwellService
 from app.services.heatmap_service import HeatmapService
 from app.services.hand_tracker import HandResult, HandTracker, draw_hands
+from app.services.ergonomics_and_safety import (
+    CollapseTimer,
+    FatigueMonitor,
+    HandInteractionEngine,
+    RepetitionCounter,
+    analyze_ergonomics,
+    estimate_gaze_direction,
+)
+from app.services.open_vocab_service import (
+    ClickSegmentTracker,
+    OpenVocabDetector,
+    run_sahi_tiled_person_detect,
+)
 from app.services.scene_intelligence import (
     LoiterTracker,
     MotionGuard,
@@ -32,6 +45,16 @@ from app.services.scene_intelligence import (
     compute_proximity_pairs,
     extract_clothing_color,
 )
+from app.services.spatial_analytics import (
+    CameraHealthDiagnostics,
+    HomographyCalibrator,
+    OpticalFlowPanicDetector,
+    QueueMetricsTracker,
+    TailgateDetector,
+    TrackGhostPredictor,
+    WrongWayDetector,
+)
+from app.services.vlm_service import LocalVLMService
 from app.services.zone_service import ZoneService
 
 logger = get_logger(__name__)
@@ -229,6 +252,40 @@ class CameraWorker:
         self.show_hands = False
         self.hand_tracker = HandTracker(max_hands=4)
         self._last_hands: List[HandResult] = []
+        # Advanced live intelligence modules (modular, zero-training, optional/throttled!)
+        self.homography = HomographyCalibrator()
+        self.tailgate_detector = TailgateDetector(window_seconds=1.5)
+        self.wrong_way_detector = WrongWayDetector()
+        self.optical_flow = OpticalFlowPanicDetector(check_interval=0.25)
+        self.queue_metrics = QueueMetricsTracker()
+        self.health_diag = CameraHealthDiagnostics(check_interval=1.0)
+        self.ghost_predictor = TrackGhostPredictor(max_ghost_seconds=3.0)
+        self.rep_counter = RepetitionCounter(mode="arm_wave")
+        self.collapse_timer = CollapseTimer(confirm_seconds=5.0)
+        self.hand_interaction = HandInteractionEngine()
+        self.fatigue_monitor = FatigueMonitor(check_interval=0.14)
+        self.open_vocab = OpenVocabDetector(check_interval=0.85)
+        self.click_tracker = ClickSegmentTracker()
+        self.vlm_service = LocalVLMService()
+
+        # Feature toggles (ALL heavy/opt-in modules stay OFF by default for max FPS & privacy)
+        self.privacy_mode: str = "off"  # off | head_blur | full_blur | pixelate | silhouette
+        self.show_flow: bool = False
+        self.show_ergonomics: bool = False
+        self.show_gaze: bool = False
+        self.show_reps: bool = False
+        self.show_ghost: bool = True
+        self.sahi_boost: bool = False
+        self.fatigue_enabled: bool = False
+        self._last_ergo: Dict[int, dict] = {}
+        self._last_gaze: Dict[int, dict] = {}
+        self._last_collapse: Dict[int, dict] = {}
+        self._last_open_vocab: List[dict] = []
+        self._last_flow: dict = {"state": "calm", "avg_magnitude": 0.0, "peak_magnitude": 0.0, "chaos_score": 0.0, "vectors_norm": []}
+        self._last_ghosts: list = []
+        self._last_hand_reaches: List[dict] = []
+        self._last_gesture_trigger: Optional[dict] = None
+        self._sahi_last_ts: float = -10.0
         self._track_motion_state: Dict[int, dict] = {}
         self.color_filter: str = "all"
         self.motion_alert_threshold: float = 25.0  # percent of frame moving
@@ -1160,12 +1217,118 @@ class CameraWorker:
                 h,
             )
 
-            # Real-time 21-point hand / palm / finger detection ONLY when explicitly enabled
-            # (saves ~15-25 ms/frame when only body Skeleton is toggled ON!)
+            # Optional SAHI-style tiled inference boost for tiny/distant corner people
+            if self.sahi_boost and (now - self._sahi_last_ts) >= 0.7 and self.detection_service.model is not None:
+                self._sahi_last_ts = now
+                try:
+                    tiled = run_sahi_tiled_person_detect(
+                        self.detection_service.model, frame, conf=max(0.28, self.conf - 0.05),
+                        device=self.detection_service.device, tile_size=640, overlap=0.22,
+                    )
+                    from app.services.detection_service import Detection as _Det, _iou as _sahi_iou, _containment as _sahi_cont
+                    for sbox, sconf in tiled:
+                        if any(_sahi_iou(sbox, d.bbox) >= 0.28 or _sahi_cont(sbox, d.bbox) >= 0.55 for d in all_dets):
+                            continue
+                        scx, scy = (sbox[0] + sbox[2]) * 0.5, (sbox[1] + sbox[3]) * 0.5
+                        sid = 8500 + (abs(int(scx // 40)) * 31 + abs(int(scy // 40))) % 450
+                        all_dets.append(_Det(
+                            track_id=sid, bbox=sbox, confidence=sconf,
+                            center=(scx, scy), foot_point=(scx, sbox[3]),
+                            camera_id=self.camera_id, session_id=self._session_id or "",
+                        ))
+                except Exception as exc:
+                    logger.debug("SAHI tiled boost skipped: %s", exc)
+
+            # Real-time 21-point hand / palm / finger detection & English Hand Sign Translator
             if self.show_hands:
                 self._last_hands = self.hand_tracker.detect(frame, now, max_age=0.06)
+                reaches, trigger = self.hand_interaction.evaluate(self._last_hands, self.zones, w, h, now)
+                self._last_hand_reaches = reaches
+                if trigger:
+                    self._last_gesture_trigger = trigger
+                    if trigger["action"] == "toggle_focus" and self.tracked_ids:
+                        self.focus_only = not self.focus_only
+                    elif trigger["action"] == "snapshot":
+                        self.clip_recorder.save_clip(self.camera_id, reason="gesture_palm")
+                    self._emit("gesture_trigger", trigger)
             else:
                 self._last_hands = []
+                self._last_hand_reaches = []
+
+            # Camera health diagnostics (~1 Hz, ~0.3 ms) & optional Farneback Optical Flow (~4 Hz)
+            self.health_diag.update(frame, now)
+            if self.show_flow:
+                self._last_flow = self.optical_flow.update(frame, now)
+                if self._last_flow.get("state") == "panic":
+                    self._emit_cooldown_alert(
+                        "optical-flow-panic", "crowd_panic", "critical",
+                        f"Sudden crowd surge / chaotic motion detected (peak {self._last_flow['peak_magnitude']})",
+                        now, cooldown=20.0,
+                    )
+
+            # Zero-shot YOLO-World prompt detection (throttled ~0.85s, zero impact when prompts empty)
+            if self.open_vocab.prompts:
+                self._last_open_vocab = self.open_vocab.detect(frame, now, device=self.detection_service.device)
+            else:
+                self._last_open_vocab = []
+
+            # Click-to-track-anything mask update
+            if self.click_tracker.active:
+                self.click_tracker.update(frame, now)
+
+            # Opt-in RAM-only Fatigue / Attention check (MediaPipe Face Mesh, OFF by default)
+            if self.fatigue_enabled:
+                self.fatigue_monitor.update(frame, now)
+
+            # Ergonomics, Gaze cone, Rep counter, Collapse timer & Cross-occlusion ghost prediction
+            ergo_map: Dict[int, dict] = {}
+            gaze_map: Dict[int, dict] = {}
+            collapse_map: Dict[int, dict] = {}
+            active_conf_ids = set()
+            for det in confirmed_dets:
+                tid = det.track_id
+                active_conf_ids.add(tid)
+                self.ghost_predictor.observe(tid, det.center, det.bbox, now)
+                pinfo = self.detection_service.get_pose_attrs(tid) or {}
+                kps = pinfo.get("kps") or []
+                if kps:
+                    if self.show_ergonomics:
+                        er = analyze_ergonomics(kps, det.bbox)
+                        if er:
+                            ergo_map[tid] = er
+                    if self.show_gaze:
+                        gz = estimate_gaze_direction(kps)
+                        if gz:
+                            gaze_map[tid] = gz
+                    if self.show_reps:
+                        self.rep_counter.update(tid, kps)
+                posture_val = self._track_meta.get(tid, {}).get("posture", "unknown")
+                ct = self.collapse_timer.update(tid, posture_val, det.center, h, now)
+                collapse_map[tid] = ct
+                if ct.get("confirmed_fall"):
+                    self._emit_cooldown_alert(
+                        f"collapse-{tid}", "confirmed_fall", "critical",
+                        f"Person #{tid} immobile on ground for {ct['down_seconds']}s",
+                        now, cooldown=45.0,
+                    )
+            self._last_ergo = ergo_map
+            self._last_gaze = gaze_map
+            self._last_collapse = collapse_map
+            self._last_ghosts = (
+                self.ghost_predictor.predict_missing(active_conf_ids, self.tracked_ids, w, h, now)
+                if self.show_ghost
+                else []
+            )
+
+            # Smart Queue Metrics for any zone of type 'queue'
+            q_members: Dict[str, List[int]] = {}
+            for z in self.zones:
+                if z.enabled and z.zone_type == "queue":
+                    q_members[z.id] = [
+                        d.track_id for d in confirmed_dets
+                        if self.zone_service.get_dwell(z.id, d.track_id) is not None
+                    ]
+            self.queue_metrics.update(q_members, now)
 
             annotated = self._draw_overlays(frame, display_dets, now, display_tentative)
             self.clip_recorder.push_frame(annotated, now)
@@ -1181,6 +1344,7 @@ class CameraWorker:
         self._release_capture()
         try:
             self.hand_tracker.close()
+            self.fatigue_monitor.close()
         except Exception:
             pass
         self._status = "stopped"
@@ -1388,6 +1552,13 @@ class CameraWorker:
                         self.entries_count += 1
                     else:
                         self.exits_count += 1
+                    self.queue_metrics.mark_served(det.track_id, crossing.timestamp)
+                    tg_ev = self.tailgate_detector.check(line.id, line.name, det.track_id, crossing.direction, crossing.timestamp)
+                    if tg_ev:
+                        self._emit("tailgate_alert", tg_ev)
+                    ww_ev = self.wrong_way_detector.check(line.id, line.name, det.track_id, crossing.direction, crossing.timestamp)
+                    if ww_ev:
+                        self._emit("wrong_way_alert", ww_ev)
                     ev_type = "entry_event" if crossing.direction == "entry" else "exit_event"
                     self._emit(ev_type, {
                         "line_id": line.id,
@@ -1600,9 +1771,109 @@ class CameraWorker:
             non_target_bboxes=self._last_non_target_bboxes if (self.focus_only and self.tracked_ids) else None,
         )
 
-        # Render surgical 21-point hand / palm / finger skeletons (with live finger count badge!)
+        # Enhanced privacy modes: silhouette (matte graphite + crisp white vector outline) or pixelate
+        if self.privacy_mode == "silhouette":
+            sil_canvas = np.full_like(out, (18, 19, 20))
+            for det in detections:
+                bx1, by1, bx2, by2 = [max(0, int(v)) for v in det.bbox]
+                bx2, by2 = min(w - 1, bx2), min(h - 1, by2)
+                cv2.rectangle(sil_canvas, (bx1, by1), (bx2, by2), (242, 240, 236), 2, cv2.LINE_AA)
+                pinfo = self.detection_service.get_pose_attrs(det.track_id) or {}
+                kps = pinfo.get("kps") or []
+                for a_idx, b_idx in ((5, 6), (5, 7), (7, 9), (6, 8), (8, 10), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16)):
+                    if len(kps) > max(a_idx, b_idx) and kps[a_idx][2] > 0.35 and kps[b_idx][2] > 0.35:
+                        cv2.line(sil_canvas, (int(kps[a_idx][0]), int(kps[a_idx][1])), (int(kps[b_idx][0]), int(kps[b_idx][1])), (250, 250, 248), 3, cv2.LINE_AA)
+                if len(kps) > 0 and kps[0][2] > 0.35:
+                    cv2.circle(sil_canvas, (int(kps[0][0]), int(kps[0][1])), max(10, int((bx2 - bx1) * 0.14)), (250, 250, 248), 2, cv2.LINE_AA)
+            out = sil_canvas
+        elif self.privacy_mode == "pixelate":
+            for det in detections:
+                bx1, by1, bx2, by2 = max(0, int(det.bbox[0])), max(0, int(det.bbox[1])), min(w, int(det.bbox[2])), min(h, int(det.bbox[3]))
+                if bx2 - bx1 > 12 and by2 - by1 > 12:
+                    roi = out[by1:by2, bx1:bx2]
+                    sw = max(6, (bx2 - bx1) // 14)
+                    sh = max(6, (by2 - by1) // 14)
+                    small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_LINEAR)
+                    out[by1:by2, bx1:bx2] = cv2.resize(small, (bx2 - bx1, by2 - by1), interpolation=cv2.INTER_NEAREST)
+
+        # Render surgical 21-point hand / palm / finger skeletons + English Hand Sign subtitle banner
         if self.show_hands and self._last_hands:
             draw_hands(out, self._last_hands)
+
+        # Optical flow sparse motion vectors (yellow/red on surge/panic)
+        if self.show_flow and self._last_flow.get("vectors_norm"):
+            fstate = self._last_flow.get("state", "calm")
+            fcol = (68, 68, 239) if fstate == "panic" else ((11, 158, 245) if fstate == "surge" else (240, 200, 70))
+            for vx, vy, dx, dy in self._last_flow["vectors_norm"]:
+                p1 = (int(vx * w), int(vy * h))
+                p2 = (int((vx + dx * 2.4) * w), int((vy + dy * 2.4) * h))
+                cv2.arrowedLine(out, p1, p2, fcol, 2, tipLength=0.35)
+
+        # Anonymous gaze / facing-direction cones (NO face ID)
+        if self.show_gaze and self._last_gaze:
+            for tid, gz in self._last_gaze.items():
+                ox, oy = gz["origin"]
+                vx, vy = gz["vector"]
+                length = 64
+                ex, ey = int(ox + vx * length), int(oy + vy * length)
+                perp_x, perp_y = -vy * 18, vx * 18
+                tri = np.array([[ox, oy], [int(ex + perp_x), int(ey + perp_y)], [int(ex - perp_x), int(ey - perp_y)]], dtype=np.int32)
+                gl = out.copy()
+                cv2.fillPoly(gl, [tri], (245, 195, 50))
+                cv2.addWeighted(gl, 0.28, out, 0.72, 0, out)
+                cv2.polylines(out, [tri], True, (245, 195, 50), 1, cv2.LINE_AA)
+                cv2.putText(out, gz["direction"], (ex + 4, max(16, ey)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (250, 245, 220), 1, cv2.LINE_AA)
+
+        # Workspace ergonomics badge (score + status)
+        if self.show_ergonomics and self._last_ergo:
+            for det in detections:
+                er = self._last_ergo.get(det.track_id)
+                if not er:
+                    continue
+                bx1, by2 = int(det.bbox[0]), min(h - 10, int(det.bbox[3]) - 8)
+                ec = (34, 197, 94) if er["score"] >= 78 else ((11, 158, 245) if er["score"] >= 58 else (68, 68, 239))
+                lbl = f"Ergo {er['score']} | {er['status']}"
+                cv2.rectangle(out, (bx1, by2 - 18), (bx1 + len(lbl) * 8 + 8, by2 + 2), (24, 20, 20), -1)
+                cv2.putText(out, lbl, (bx1 + 4, by2 - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.42, ec, 1, cv2.LINE_AA)
+
+        # Repetition counter chip
+        if self.show_reps and self.rep_counter.counts:
+            for det in detections:
+                rc = self.rep_counter.counts.get(det.track_id, 0)
+                if rc > 0:
+                    bx2, by1 = max(20, int(det.bbox[2]) - 74), max(22, int(det.bbox[1]) + 22)
+                    cv2.rectangle(out, (bx2, by1 - 18), (bx2 + 72, by1 + 4), (24, 20, 20), -1)
+                    cv2.putText(out, f"REPS: {rc}", (bx2 + 6, by1 - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (11, 158, 245), 1, cv2.LINE_AA)
+
+        # Zero-shot YOLO-World custom prompt detections
+        if self._last_open_vocab:
+            for item in self._last_open_vocab:
+                ox1, oy1, ox2, oy2 = item["bbox_px"]
+                cv2.rectangle(out, (ox1, oy1), (ox2, oy2), (235, 130, 30), 2)
+                olbl = f"{item['label']} {int(item['confidence'] * 100)}%"
+                cv2.rectangle(out, (ox1, max(0, oy1 - 20)), (ox1 + len(olbl) * 8 + 10, oy1), (235, 130, 30), -1)
+                cv2.putText(out, olbl, (ox1 + 5, max(14, oy1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+
+        # Click-to-Track-Anything locked object mask & box
+        if self.click_tracker.active and self.click_tracker.bbox_px is not None:
+            cx1, cy1, cx2, cy2 = self.click_tracker.bbox_px
+            if self.click_tracker.mask is not None and self.click_tracker.mask.shape[:2] == (h, w):
+                tint = out.copy()
+                tint[self.click_tracker.mask > 127] = (30, 76, 232)  # vermilion accent
+                cv2.addWeighted(tint, 0.25, out, 0.75, 0, out)
+            cv2.rectangle(out, (cx1, cy1), (cx2, cy2), (30, 76, 232), 2)
+            tlbl = f"LOCK: {self.click_tracker.label} ({self.click_tracker.backend})"
+            cv2.rectangle(out, (cx1, max(0, cy1 - 22)), (cx1 + len(tlbl) * 8 + 10, cy1), (30, 76, 232), -1)
+            cv2.putText(out, tlbl, (cx1 + 5, max(15, cy1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+
+        # Cross-Occlusion Ghost predicted trajectory arrows
+        if self.show_ghost and self._last_ghosts:
+            for g in self._last_ghosts:
+                sx, sy = g.start_px
+                px, py = g.predicted_px
+                cv2.line(out, (sx, sy), (px, py), (11, 158, 245), 2, cv2.LINE_AA)
+                cv2.circle(out, (px, py), 8, (11, 158, 245), 2, cv2.LINE_AA)
+                cv2.putText(out, f"Ghost #{g.track_id} ({g.age_seconds}s)", (px + 10, max(18, py)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (11, 158, 245), 1, cv2.LINE_AA)
 
         # Compact Obsidian Graphite LIVE / FOCUS pill inside top-left of frame (#141418 BGR)
         visible = self._last_visible_count
@@ -1639,6 +1910,76 @@ class CameraWorker:
                 })
             except Exception as exc:  # pragma: no cover
                 logger.error("Event callback error: %s", exc)
+
+    def get_intelligence_state(self) -> dict:
+        """Consolidated real-time payload for BEV radar, Hand Sign English Translator & AI Lab."""
+        now = time.time()
+        with self._frame_lock:
+            frame = self._latest_frame
+            h, w = frame.shape[:2] if frame is not None else (720, 1280)
+            confirmed = list(self._latest_confirmed)
+
+        bev_people = []
+        for d in confirmed:
+            nx, ny = d.foot_point[0] / max(w, 1), d.foot_point[1] / max(h, 1)
+            bx, by = self.homography.to_bev_norm(nx, ny)
+            px_spd = self._target_states.get(d.track_id, {}).get("speed_px_s", 0.0)
+            mps, kmh, spd_src = self.homography.update_speed_ms(d.track_id, nx, ny, px_spd, now)
+            bev_people.append({
+                "track_id": d.track_id,
+                "bev_x": bx,
+                "bev_y": by,
+                "posture": self._track_meta.get(d.track_id, {}).get("posture", "unknown"),
+                "speed_mps": mps,
+                "speed_kmh": kmh,
+                "speed_source": spd_src,
+                "ergonomics": self._last_ergo.get(d.track_id),
+                "gaze": self._last_gaze.get(d.track_id, {}).get("direction"),
+                "reps": self.rep_counter.counts.get(d.track_id, 0),
+                "collapse": self._last_collapse.get(d.track_id),
+                "locked": d.track_id in self.tracked_ids,
+            })
+
+        return {
+            "camera_id": self.camera_id,
+            "model_name": self.model_name,
+            "config": {
+                "privacy_mode": self.privacy_mode,
+                "show_hands": self.show_hands,
+                "show_flow": self.show_flow,
+                "show_ergonomics": self.show_ergonomics,
+                "show_gaze": self.show_gaze,
+                "show_reps": self.show_reps,
+                "rep_mode": self.rep_counter.mode,
+                "show_ghost": self.show_ghost,
+                "sahi_boost": self.sahi_boost,
+                "fatigue_enabled": self.fatigue_enabled,
+                "tailgate_window_s": self.tailgate_detector.window_seconds,
+                "line_rules": dict(self.wrong_way_detector.rules),
+            },
+            "homography": self.homography.to_dict(),
+            "bev_people": bev_people,
+            "optical_flow": self._last_flow,
+            "queue_metrics": self.queue_metrics.to_dict(now),
+            "health": self.health_diag.last_result,
+            "tailgate_events": list(self.tailgate_detector.events)[:8],
+            "wrong_way_events": list(self.wrong_way_detector.events)[:8],
+            "rep_total": self.rep_counter.total_reps,
+            "fatigue": self.fatigue_monitor.last_metrics,
+            "hand_sign": {
+                "active": self.hand_tracker.active_sign,
+                "history": list(self.hand_tracker.phrase_log)[:10],
+                "reach_alerts": list(self.hand_interaction.reach_alerts)[:6],
+                "last_trigger": self._last_gesture_trigger,
+            },
+            "open_vocab": self.open_vocab.status(),
+            "click_track": self.click_tracker.status(w, h),
+            "ghosts": [
+                {"track_id": g.track_id, "age_seconds": g.age_seconds}
+                for g in self._last_ghosts
+            ],
+            "vlm_captions": list(self.vlm_service.captions)[:10],
+        }
 
     def _emit_detection_update(self, now: float) -> None:
         standing = sum(1 for tid in self._confirmed_ids if self._track_meta.get(tid, {}).get("posture") == "standing")

@@ -40,8 +40,158 @@ class HandResult:
     fingers_up: int = 0
     raised_tips: List[int] = field(default_factory=list)  # subset of [4, 8, 12, 16, 20]
     gesture: str = "Hand"
+    english: str = "Hand detected"
     bbox: Tuple[int, int, int, int] = (0, 0, 0, 0)
     score: float = 1.0
+
+
+# Fun, engaging plain-English meanings for every recognized sign & combo!
+SIGN_MEANINGS: Dict[str, str] = {
+    "Open Palm": "Hello! / Stop!",
+    "Wave": "Hi there! Waving!",
+    "Fist": "Ready! Boom!",
+    "Thumbs Up": "Awesome! Yes!",
+    "Thumbs Down": "Nope! Not good!",
+    "Thumb": "Got it!",
+    "Peace": "Peace & Victory!",
+    "OK": "Perfect! A-OK!",
+    "Rock": "Rock On! Yeah!",
+    "I Love You": "I love you!",
+    "Call Me": "Call me maybe!",
+    "Finger Heart": "Sending love!",
+    "Pinch": "Just a tiny bit!",
+    "Finger Gun": "Pew pew! Gotcha!",
+    "Point": "Look there!",
+    "Point Up": "Look up! / Wait a sec!",
+    "Point Down": "Look down here!",
+    "Point Left": "Look left!",
+    "Point Right": "Look right!",
+    "Pinky Promise": "I promise!",
+    "Vulcan": "Live long & prosper!",
+    "Three": "Three!",
+    "Four": "Four!",
+    "Spicy Sign": "Whoa! Keep it friendly!",
+    # Two-hand combos
+    "Namaste": "Namaste! Thank you!",
+    "Double Peace": "Double victory!",
+    "Big Heart": "Big heart! Love it!",
+    "Hands Up": "Both hands up!",
+    "Applause": "Bravo! Clapping!",
+    "Stop Cross": "Stop! Do not enter!",
+    "Hand": "Hand detected",
+}
+
+
+def classify_hand_sign_english(
+    lm_norm: List[Tuple[float, float]],
+    raised: List[int],
+    gesture: str,
+    aspect: float = 1.0,
+) -> Tuple[str, str]:
+    """Refine basic finger-count gesture into expressive real-world English signs."""
+    if len(lm_norm) < 21:
+        return gesture, SIGN_MEANINGS.get(gesture, gesture)
+
+    pts = [(x * aspect, y) for x, y in lm_norm] if aspect != 1.0 else lm_norm
+
+    def dist(a: int, b: int) -> float:
+        return float(np.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]))
+
+    ps = max(dist(0, 9), 1e-4)
+    n = len(raised)
+    rset = set(raised)
+
+    # Preserve canonical core gestures expected by unit tests
+    if gesture in {"Open Palm", "Fist", "OK", "Peace", "Rock"}:
+        # Check Vulcan split for Open Palm
+        if gesture == "Open Palm":
+            mid_ring_gap = dist(12, 16) / ps
+            idx_mid_gap = dist(8, 12) / ps
+            ring_pinky_gap = dist(16, 20) / ps
+            if mid_ring_gap > max(idx_mid_gap, ring_pinky_gap) * 1.45 and mid_ring_gap > 0.42:
+                return "Vulcan", SIGN_MEANINGS["Vulcan"]
+        return gesture, SIGN_MEANINGS[gesture]
+
+    # 3-finger iconic signs
+    if rset == {4, 8, 20}:
+        return "I Love You", SIGN_MEANINGS["I Love You"]
+    if rset == {8, 12, 16}:
+        return "Three", SIGN_MEANINGS["Three"]
+    if rset == {8, 12, 16, 20}:
+        return "Four", SIGN_MEANINGS["Four"]
+
+    # 2-finger expressive signs
+    if rset == {4, 20}:
+        return "Call Me", SIGN_MEANINGS["Call Me"]
+    if rset == {4, 8}:
+        tip_gap = dist(4, 8) / ps
+        if tip_gap < 0.34:
+            return "Finger Heart", SIGN_MEANINGS["Finger Heart"]
+        if tip_gap < 0.56:
+            return "Pinch", SIGN_MEANINGS["Pinch"]
+        return "Finger Gun", SIGN_MEANINGS["Finger Gun"]
+
+    # Single-finger directional / expressive signs
+    if rset == {4}:
+        dy = pts[4][1] - pts[2][1]  # negative = up, positive = down
+        if dy < -0.10 * ps:
+            return "Thumbs Up", SIGN_MEANINGS["Thumbs Up"]
+        if dy > 0.10 * ps:
+            return "Thumbs Down", SIGN_MEANINGS["Thumbs Down"]
+        return "Thumb", SIGN_MEANINGS["Thumb"]
+    if rset == {20}:
+        return "Pinky Promise", SIGN_MEANINGS["Pinky Promise"]
+    if rset == {12}:
+        return "Spicy Sign", SIGN_MEANINGS["Spicy Sign"]
+    if rset == {8}:
+        dx = pts[8][0] - pts[5][0]
+        dy = pts[8][1] - pts[5][1]
+        if abs(dx) > abs(dy) * 1.25:
+            g = "Point Right" if dx > 0 else "Point Left"
+        elif dy < -0.15 * ps:
+            g = "Point Up"
+        elif dy > 0.15 * ps:
+            g = "Point Down"
+        else:
+            g = "Point"
+        return g, SIGN_MEANINGS[g]
+
+    if n == 0:
+        return "Fist", SIGN_MEANINGS["Fist"]
+    return gesture, f"{n} fingers raised"
+
+
+def detect_two_hand_combo(hands: List[HandResult], width: int, height: int) -> Optional[Tuple[str, str]]:
+    """Detect fun, high-accuracy two-hand combos (Namaste, Big Heart, Double Peace, Hands Up, Stop)."""
+    if len(hands) < 2:
+        return None
+    a, b = hands[0], hands[1]
+    if len(a.landmarks) < 21 or len(b.landmarks) < 21:
+        return None
+    aw, bw = a.landmarks[0], b.landmarks[0]
+    am, bm = a.landmarks[9], b.landmarks[9]
+    ps = max(float(np.hypot(am[0] - aw[0], am[1] - aw[1])), float(np.hypot(bm[0] - bw[0], bm[1] - bw[1])), 24.0)
+    wrist_dist = float(np.hypot(aw[0] - bw[0], aw[1] - bw[1])) / ps
+    palm_dist = float(np.hypot(am[0] - bm[0], am[1] - bm[1])) / ps
+    tip_idx_dist = float(np.hypot(a.landmarks[8][0] - b.landmarks[8][0], a.landmarks[8][1] - b.landmarks[8][1])) / ps
+    tip_thumb_dist = float(np.hypot(a.landmarks[4][0] - b.landmarks[4][0], a.landmarks[4][1] - b.landmarks[4][1])) / ps
+
+    # Big Heart: both thumbs touching near bottom + both index tips touching near top
+    if tip_thumb_dist < 0.55 and tip_idx_dist < 0.55 and palm_dist >= 0.45:
+        return "Big Heart", SIGN_MEANINGS["Big Heart"]
+    # Namaste / Prayer: palms & wrists pressed together near chest/center
+    if wrist_dist < 0.95 and palm_dist < 0.85 and a.fingers_up >= 4 and b.fingers_up >= 4:
+        return "Namaste", SIGN_MEANINGS["Namaste"]
+    # Double Peace!
+    if a.gesture == "Peace" and b.gesture == "Peace":
+        return "Double Peace", SIGN_MEANINGS["Double Peace"]
+    # Both Hands Up (raised high in frame)
+    if a.fingers_up >= 4 and b.fingers_up >= 4 and am[1] < height * 0.42 and bm[1] < height * 0.42:
+        return "Hands Up", SIGN_MEANINGS["Hands Up"]
+    # Crossed wrists -> Stop!
+    if wrist_dist < 0.55 and (a.fingers_up >= 4 or b.fingers_up >= 4):
+        return "Stop Cross", SIGN_MEANINGS["Stop Cross"]
+    return None
 
 
 def _joint_angle_deg(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> float:
@@ -172,6 +322,11 @@ class HandTracker:
         # Lightweight per-hand temporal smoothing state keyed by short-lived slot id
         self._next_slot = 0
         self._slots: Dict[int, dict] = {}
+        # Recent English hand-sign translation log for Live UI
+        self.active_sign: Optional[dict] = None
+        self.phrase_log: Deque[dict] = deque(maxlen=15)
+        self._last_logged_sign: Tuple[str, float] = ("", -10.0)
+        self._prev_two_hand_dist: Optional[float] = None
 
     def _ensure_loaded(self):
         if self._hands is not None or self._attempted:
@@ -249,6 +404,20 @@ class HandTracker:
                 st["palm"] = palm_px
                 st["ps"] = ps_px
                 st["ts"] = now
+                xs_hist: Deque[float] = st.setdefault("xs", deque(maxlen=10))
+                xs_hist.append(palm_px[0])
+                wave_detected = False
+                if n_up >= 4 and len(xs_hist) >= 6:
+                    xspan = max(xs_hist) - min(xs_hist)
+                    if xspan > max(ps_px, 24.0) * 0.72:
+                        # Check >= 2 direction reversals
+                        diffs = [xs_hist[i + 1] - xs_hist[i] for i in range(len(xs_hist) - 1)]
+                        sign_changes = sum(1 for i in range(len(diffs) - 1) if diffs[i] * diffs[i + 1] < -12.0)
+                        if sign_changes >= 1:
+                            wave_detected = True
+                g_name, eng = classify_hand_sign_english(lm_s, raised, gesture, aspect=w / max(float(h), 1.0))
+                if wave_detected:
+                    g_name, eng = "Wave", SIGN_MEANINGS["Wave"]
             else:
                 self._next_slot += 1
                 sid = self._next_slot
@@ -262,7 +431,9 @@ class HandTracker:
                     "ps": ps_px,
                     "ts": now,
                     "hist": hist,
+                    "xs": deque([palm_px[0]], maxlen=10),
                 }
+                g_name, eng = classify_hand_sign_english(lm_s, raised, gesture, aspect=w / max(float(h), 1.0))
 
             lm_px = [(int(px * w), int(py * h)) for px, py in lm_s]
             xs = [p[0] for p in lm_px]
@@ -273,7 +444,8 @@ class HandTracker:
                 handedness=res.handedness,
                 fingers_up=n_up,
                 raised_tips=raised,
-                gesture=gesture,
+                gesture=g_name,
+                english=eng,
                 bbox=bbox,
                 score=res.score,
             ))
@@ -335,8 +507,34 @@ class HandTracker:
         if deduped:
             packed = [(hr, norm_by_id[id(hr)], palm_px, ps_px) for hr, palm_px, ps_px in deduped]
             out = self._smooth_hands(packed, w, h, now)
+            # Check expressive two-hand combos (Namaste, Big Heart, Double Peace, Applause, Stop)
+            combo = detect_two_hand_combo(out, w, h)
+            if len(out) >= 2 and len(out[0].landmarks) >= 10 and len(out[1].landmarks) >= 10:
+                cur_d = float(np.hypot(out[0].landmarks[9][0] - out[1].landmarks[9][0], out[0].landmarks[9][1] - out[1].landmarks[9][1]))
+                if self._prev_two_hand_dist is not None and self._prev_two_hand_dist > cur_d + 38.0 and cur_d < 130.0:
+                    combo = ("Applause", SIGN_MEANINGS["Applause"])
+                self._prev_two_hand_dist = cur_d
+            else:
+                self._prev_two_hand_dist = None
+            if combo is not None:
+                c_name, c_eng = combo
+                for hr in out:
+                    hr.gesture = c_name
+                    hr.english = c_eng
+                self.active_sign = {"gesture": c_name, "english": c_eng, "fingers": sum(h.fingers_up for h in out), "hands": len(out), "ts": now}
+            else:
+                lead = max(out, key=lambda h_: h_.score)
+                self.active_sign = {"gesture": lead.gesture, "english": lead.english, "fingers": lead.fingers_up, "hands": len(out), "ts": now}
+            # Log distinct English sign changes (debounced 1.2s)
+            g_key = self.active_sign["gesture"]
+            if g_key and (g_key != self._last_logged_sign[0] or (now - self._last_logged_sign[1]) > 4.0):
+                self._last_logged_sign = (g_key, now)
+                self.phrase_log.appendleft(dict(self.active_sign))
         else:
             out = []
+            self._prev_two_hand_dist = None
+            if self.active_sign and (now - self.active_sign.get("ts", 0.0)) > 1.2:
+                self.active_sign = None
         self._cache = out
         return out
 
@@ -401,9 +599,9 @@ def draw_hands(out: np.ndarray, hands: List[HandResult]) -> None:
                 cv2.circle(out, pt, 3, dark_rim, -1, cv2.LINE_AA)
                 cv2.circle(out, pt, 2, teal, -1, cv2.LINE_AA)
 
-        # Compact #141418 gesture / finger count badge with collision avoidance
+        # Compact #141418 gesture / English meaning badge with collision avoidance
         bx1, by1, _, by2 = hand.bbox
-        label = f"{hand.gesture} | {hand.fingers_up}/5"
+        label = f"{hand.gesture}: {hand.english} ({hand.fingers_up}/5)"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.44, 1)
         bw, bh = tw + 18, th + 10
         px1 = max(2, min(w - bw - 2, bx1))
@@ -424,3 +622,16 @@ def draw_hands(out: np.ndarray, hands: List[HandResult]) -> None:
         cv2.addWeighted(b_layer, 0.86, out, 0.14, 0, out)
         cv2.rectangle(out, (rx1, ry1 + 2), (rx1 + 3, ry2 - 2), amber if hand.fingers_up == 5 else teal, -1)
         cv2.putText(out, label, (rx1 + 9, ry1 + th + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.44, bright, 1, cv2.LINE_AA)
+
+    # Bottom-center clean English Hand Sign subtitle banner
+    lead = hands[0]
+    banner = f"{lead.gesture}  |  \"{lead.english}\""
+    (btw, bth), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, 0.62, 2)
+    bbw, bbh = btw + 32, bth + 18
+    bx = max(8, (w - bbw) // 2)
+    by = max(8, h - bbh - 16)
+    bl = out.copy()
+    cv2.rectangle(bl, (bx, by), (bx + bbw, by + bbh), dark_rim, -1)
+    cv2.addWeighted(bl, 0.84, out, 0.16, 0, out)
+    cv2.rectangle(out, (bx, by), (bx + bbw, by + bbh), teal_hi, 1)
+    cv2.putText(out, banner, (bx + 16, by + bth + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.62, bright, 2, cv2.LINE_AA)
