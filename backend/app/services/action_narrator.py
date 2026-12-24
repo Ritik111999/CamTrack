@@ -33,6 +33,7 @@ class ActionNarrator:
 
     def __init__(self):
         self._prev_posture: Dict[int, str] = {}
+        self._seated_since: Dict[int, float] = {}
         self._prev_area: Dict[int, float] = {}
         self._pos_hist: Dict[int, Deque[Tuple[float, float, float]]] = {}  # tid -> (cx, cy, ts)
         self._last_story_by_track: Dict[int, Tuple[str, float]] = {}
@@ -45,6 +46,10 @@ class ActionNarrator:
         if (now - self._last_event_ts.get(key, -99.0)) < cooldown:
             return
         self._last_event_ts[key] = now
+        # Bound dedup cache so 24/7 operation never leaks memory
+        if len(self._last_event_ts) > 160:
+            cutoff = now - 60.0
+            self._last_event_ts = {k: v for k, v in self._last_event_ts.items() if v >= cutoff}
         self.feed.appendleft({
             "text": text,
             "category": category,
@@ -152,6 +157,17 @@ class ActionNarrator:
                 seat_obj = "on the throne (chair)" if "chair" in nearby_objs else ("on the couch like royalty" if "couch" in nearby_objs else "back down... knees gave up")
                 self.push_event(f"#{tid} surrendered to gravity and sat {seat_obj}!", "transition", now, tid, cooldown=4.0)
             self._prev_posture[tid] = posture
+
+            # Duration-aware seated roasts (chair officially claims its victim!)
+            if posture == "seated":
+                s_start = self._seated_since.setdefault(tid, now)
+                s_dur = now - s_start
+                if s_dur >= 300.0:
+                    self.push_event(f"#{tid}: 5+ min in that chair! It officially owns you now!", "roast", now, tid, cooldown=120.0)
+                elif s_dur >= 60.0:
+                    self.push_event(f"#{tid}: Still glued to that chair (1m+) — go stretch!", "roast", now, tid, cooldown=90.0)
+            else:
+                self._seated_since.pop(tid, None)
 
             # Determine velocity vector over last ~0.8s
             dx, dy = 0.0, 0.0
@@ -276,6 +292,8 @@ class ActionNarrator:
             if tid not in active_ids:
                 self._pos_hist.pop(tid, None)
                 self._prev_posture.pop(tid, None)
+                self._seated_since.pop(tid, None)
+                self._prev_area.pop(tid, None)
                 self._last_story_by_track.pop(tid, None)
 
         self.current_actions = actions

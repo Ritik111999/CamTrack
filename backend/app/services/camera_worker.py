@@ -289,6 +289,9 @@ class CameraWorker:
         self._last_hand_reaches: List[dict] = []
         self._last_gesture_trigger: Optional[dict] = None
         self._sahi_last_ts: float = -10.0
+        self._sahi_slots: Dict[int, Tuple[Tuple[float, float, float, float], float]] = {}
+        self._next_sahi_id: int = 8501
+        self._last_bev_people: List[dict] = []
         self._track_motion_state: Dict[int, dict] = {}
         self.color_filter: str = "all"
         self.motion_alert_threshold: float = 25.0  # percent of frame moving
@@ -1220,22 +1223,37 @@ class CameraWorker:
                 h,
             )
 
-            # Optional SAHI-style tiled inference boost for tiny/distant corner people
+            # Optional SAHI-style tiled inference boost for tiny/distant corner people (stable IoU IDs!)
             if self.sahi_boost and (now - self._sahi_last_ts) >= 0.7 and self.detection_service.model is not None:
                 self._sahi_last_ts = now
+                for sid in list(self._sahi_slots.keys()):
+                    if (now - self._sahi_slots[sid][1]) > 3.0:
+                        self._sahi_slots.pop(sid, None)
                 try:
                     tiled = run_sahi_tiled_person_detect(
                         self.detection_service.model, frame, conf=max(0.28, self.conf - 0.05),
                         device=self.detection_service.device, tile_size=640, overlap=0.22,
                     )
                     from app.services.detection_service import Detection as _Det, _iou as _sahi_iou, _containment as _sahi_cont
+                    used_sahi = set()
                     for sbox, sconf in tiled:
                         if any(_sahi_iou(sbox, d.bbox) >= 0.28 or _sahi_cont(sbox, d.bbox) >= 0.55 for d in all_dets):
                             continue
+                        best_sid, best_i = None, 0.22
+                        for sid, (pbox, _) in self._sahi_slots.items():
+                            if sid in used_sahi:
+                                continue
+                            sc = _sahi_iou(sbox, pbox)
+                            if sc > best_i:
+                                best_i, best_sid = sc, sid
+                        if best_sid is None:
+                            best_sid = self._next_sahi_id
+                            self._next_sahi_id = 8501 if self._next_sahi_id >= 8990 else self._next_sahi_id + 1
+                        used_sahi.add(best_sid)
+                        self._sahi_slots[best_sid] = (sbox, now)
                         scx, scy = (sbox[0] + sbox[2]) * 0.5, (sbox[1] + sbox[3]) * 0.5
-                        sid = 8500 + (abs(int(scx // 40)) * 31 + abs(int(scy // 40))) % 450
                         all_dets.append(_Det(
-                            track_id=sid, bbox=sbox, confidence=sconf,
+                            track_id=best_sid, bbox=sbox, confidence=sconf,
                             center=(scx, scy), foot_point=(scx, sbox[3]),
                             camera_id=self.camera_id, session_id=self._session_id or "",
                         ))
@@ -1346,6 +1364,43 @@ class CameraWorker:
                 height=h,
                 now=now,
             )
+
+            # Thread-safe BEV & real-world speed snapshot (computed strictly on worker thread!)
+            bev_snap = []
+            for d in confirmed_dets:
+                nx, ny = d.foot_point[0] / max(w, 1), d.foot_point[1] / max(h, 1)
+                bx, by = self.homography.to_bev_norm(nx, ny)
+                px_spd = self._target_states.get(d.track_id, {}).get("speed_px_s", 0.0)
+                mps, kmh, spd_src = self.homography.update_speed_ms(d.track_id, nx, ny, px_spd, now)
+                bev_snap.append({
+                    "track_id": d.track_id,
+                    "bev_x": bx,
+                    "bev_y": by,
+                    "posture": self._track_meta.get(d.track_id, {}).get("posture", "unknown"),
+                    "speed_mps": mps,
+                    "speed_kmh": kmh,
+                    "speed_source": spd_src,
+                    "ergonomics": ergo_map.get(d.track_id),
+                    "gaze": gaze_map.get(d.track_id, {}).get("direction"),
+                    "reps": self.rep_counter.counts.get(d.track_id, 0),
+                    "collapse": collapse_map.get(d.track_id),
+                    "locked": d.track_id in self.tracked_ids,
+                })
+            self._last_bev_people = bev_snap
+
+            # Prune vanished IDs from auxiliary state dicts (prevents 24/7 memory leaks)
+            if self._frame_id % 120 == 0:
+                keep_ids = set(self._tracks.keys()) | active_conf_ids
+                for d_map in (
+                    self.homography._speed_history,
+                    self.collapse_timer._down_since,
+                    self.collapse_timer._last_center,
+                    self.rep_counter._stage,
+                    self.rep_counter.last_angles,
+                ):
+                    for k in list(d_map.keys()):
+                        if k not in keep_ids:
+                            d_map.pop(k, None)
 
             annotated = self._draw_overlays(frame, display_dets, now, display_tentative)
             self.clip_recorder.push_frame(annotated, now)
@@ -1680,6 +1735,18 @@ class CameraWorker:
         out = frame.copy()
         h, w = out.shape[:2]
 
+        # Apply pixelate privacy mode BEFORE drawing boxes/labels so IDs stay razor sharp!
+        if self.privacy_mode == "pixelate":
+            for det in detections:
+                bx1, by1 = max(0, int(det.bbox[0])), max(0, int(det.bbox[1]))
+                bx2, by2 = min(w, int(det.bbox[2])), min(h, int(det.bbox[3]))
+                if bx2 - bx1 > 12 and by2 - by1 > 12:
+                    roi = out[by1:by2, bx1:bx2]
+                    sw = max(6, (bx2 - bx1) // 14)
+                    sh = max(6, (by2 - by1) // 14)
+                    small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_LINEAR)
+                    out[by1:by2, bx1:bx2] = cv2.resize(small, (bx2 - bx1, by2 - by1), interpolation=cv2.INTER_NEAREST)
+
         # Heatmap overlay (under boxes/lines so they remain legible)
         if self.show_heatmap:
             heat = self.heatmap_service.get_grid_normalized()
@@ -1790,13 +1857,20 @@ class CameraWorker:
             non_target_bboxes=self._last_non_target_bboxes if (self.focus_only and self.tracked_ids) else None,
         )
 
-        # Enhanced privacy modes: silhouette (matte graphite + crisp white vector outline) or pixelate
+        # Enhanced privacy mode: silhouette (matte graphite + crisp white vector outline + subtle ID & lines)
         if self.privacy_mode == "silhouette":
             sil_canvas = np.full_like(out, (18, 19, 20))
+            if self.show_lines:
+                for line in self.lines:
+                    if line.enabled:
+                        lp1 = (int(line.point_a[0] * w), int(line.point_a[1] * h))
+                        lp2 = (int(line.point_b[0] * w), int(line.point_b[1] * h))
+                        cv2.line(sil_canvas, lp1, lp2, (95, 195, 95), 2, cv2.LINE_AA)
             for det in detections:
                 bx1, by1, bx2, by2 = [max(0, int(v)) for v in det.bbox]
                 bx2, by2 = min(w - 1, bx2), min(h - 1, by2)
                 cv2.rectangle(sil_canvas, (bx1, by1), (bx2, by2), (242, 240, 236), 2, cv2.LINE_AA)
+                cv2.putText(sil_canvas, f"#{det.track_id}", (bx1 + 4, max(16, by1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (250, 250, 248), 1, cv2.LINE_AA)
                 pinfo = self.detection_service.get_pose_attrs(det.track_id) or {}
                 kps = pinfo.get("kps") or []
                 for a_idx, b_idx in ((5, 6), (5, 7), (7, 9), (6, 8), (8, 10), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16)):
@@ -1805,15 +1879,6 @@ class CameraWorker:
                 if len(kps) > 0 and kps[0][2] > 0.35:
                     cv2.circle(sil_canvas, (int(kps[0][0]), int(kps[0][1])), max(10, int((bx2 - bx1) * 0.14)), (250, 250, 248), 2, cv2.LINE_AA)
             out = sil_canvas
-        elif self.privacy_mode == "pixelate":
-            for det in detections:
-                bx1, by1, bx2, by2 = max(0, int(det.bbox[0])), max(0, int(det.bbox[1])), min(w, int(det.bbox[2])), min(h, int(det.bbox[3]))
-                if bx2 - bx1 > 12 and by2 - by1 > 12:
-                    roi = out[by1:by2, bx1:bx2]
-                    sw = max(6, (bx2 - bx1) // 14)
-                    sh = max(6, (by2 - by1) // 14)
-                    small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_LINEAR)
-                    out[by1:by2, bx1:bx2] = cv2.resize(small, (bx2 - bx1, by2 - by1), interpolation=cv2.INTER_NEAREST)
 
         # Render surgical 21-point hand / palm / finger skeletons + English Hand Sign subtitle banner
         if self.show_hands and self._last_hands:
@@ -1931,33 +1996,11 @@ class CameraWorker:
                 logger.error("Event callback error: %s", exc)
 
     def get_intelligence_state(self) -> dict:
-        """Consolidated real-time payload for BEV radar, Hand Sign English Translator & AI Lab."""
+        """Thread-safe immutable snapshot for BEV radar, Hand Sign roasts & AI Lab."""
         now = time.time()
         with self._frame_lock:
             frame = self._latest_frame
             h, w = frame.shape[:2] if frame is not None else (720, 1280)
-            confirmed = list(self._latest_confirmed)
-
-        bev_people = []
-        for d in confirmed:
-            nx, ny = d.foot_point[0] / max(w, 1), d.foot_point[1] / max(h, 1)
-            bx, by = self.homography.to_bev_norm(nx, ny)
-            px_spd = self._target_states.get(d.track_id, {}).get("speed_px_s", 0.0)
-            mps, kmh, spd_src = self.homography.update_speed_ms(d.track_id, nx, ny, px_spd, now)
-            bev_people.append({
-                "track_id": d.track_id,
-                "bev_x": bx,
-                "bev_y": by,
-                "posture": self._track_meta.get(d.track_id, {}).get("posture", "unknown"),
-                "speed_mps": mps,
-                "speed_kmh": kmh,
-                "speed_source": spd_src,
-                "ergonomics": self._last_ergo.get(d.track_id),
-                "gaze": self._last_gaze.get(d.track_id, {}).get("direction"),
-                "reps": self.rep_counter.counts.get(d.track_id, 0),
-                "collapse": self._last_collapse.get(d.track_id),
-                "locked": d.track_id in self.tracked_ids,
-            })
 
         return {
             "camera_id": self.camera_id,
@@ -1977,7 +2020,7 @@ class CameraWorker:
                 "line_rules": dict(self.wrong_way_detector.rules),
             },
             "homography": self.homography.to_dict(),
-            "bev_people": bev_people,
+            "bev_people": list(self._last_bev_people),
             "optical_flow": self._last_flow,
             "queue_metrics": self.queue_metrics.to_dict(now),
             "health": self.health_diag.last_result,

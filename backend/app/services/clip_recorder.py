@@ -96,6 +96,18 @@ class ClipRecorder:
         finally:
             writer.release()
 
+        # Auto-prune oldest clips so repeated Instant Replay clicks never fill disk!
+        try:
+            mp4s = sorted(
+                (f for f in os.listdir(out_dir) if f.endswith(".mp4")),
+                key=lambda n: os.path.getmtime(os.path.join(out_dir, n)),
+                reverse=True,
+            )
+            for old_name in mp4s[25:]:
+                os.remove(os.path.join(out_dir, old_name))
+        except Exception:
+            pass
+
         size_bytes = os.path.getsize(out_path) if os.path.exists(out_path) else 0
         logger.info("Saved %ss event clip for camera %s -> %s (%d bytes)", round(duration, 1), camera_id, filename, size_bytes)
         return {

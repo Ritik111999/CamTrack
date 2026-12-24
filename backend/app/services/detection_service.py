@@ -780,21 +780,21 @@ class DetectionService:
                 is_overlap_dup = iou >= 0.42 or (cont >= 0.88 and abs(small.center[1] - big.center[1]) <= bh_big * 0.25)
                 if not (is_split_subbox or is_overlap_dup):
                     continue
-                # Preserve the established / lower-ID real YOLO track over a transient split or Pose-fusion box
+                # Preserve the established / lower-ID real YOLO track over a transient split, SAHI, or Pose-fusion box
                 a_rank = (
-                    0 if small.track_id >= 9000 else 1,
+                    0 if small.track_id >= 8500 else 1,
                     1 if small.track_id in pref else 0,
                     -small.track_id,
                 )
                 b_rank = (
-                    0 if big.track_id >= 9000 else 1,
+                    0 if big.track_id >= 8500 else 1,
                     1 if big.track_id in pref else 0,
                     -big.track_id,
                 )
                 # Drop the smaller duplicate, keeping the full-body bbox; if the smaller box owns the
                 # established ID (e.g. #22 inside #84), transplant the established ID onto the full box
                 # ONLY when they have heavy mutual overlap (not a tiny face-only box).
-                if is_overlap_dup and a_rank > b_rank and small.track_id < 9000:
+                if is_overlap_dup and a_rank > b_rank and small.track_id < 8500:
                     big.track_id = small.track_id
                     big.confidence = max(big.confidence, small.confidence)
                 suppressed.add(s_idx)

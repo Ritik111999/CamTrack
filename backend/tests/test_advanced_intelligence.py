@@ -181,14 +181,44 @@ def test_funny_hand_signs_and_action_narrator():
     out = an.update([det], {1: {"posture": "seated", "speed_px_s": 0.0}}, lambda _: {}, items, [], [], 640, 480, now=1.0)
     assert any("laptop" in a["english"].lower() for a in out["actions"])
 
+    # Seated duration roast (> 60s) triggers automatically
+    an.update([det], {1: {"posture": "seated", "speed_px_s": 0.0}}, lambda _: {}, items, [], [], 640, 480, now=70.0)
+    assert any("glued to that chair" in e["text"].lower() for e in an.feed)
+
     # Standing up transition generates instant story event
-    an.update([det], {1: {"posture": "standing", "speed_px_s": 5.0}}, lambda _: {}, items, [], [], 640, 480, now=2.0)
+    an.update([det], {1: {"posture": "standing", "speed_px_s": 5.0}}, lambda _: {}, items, [], [], 640, 480, now=72.0)
     assert any("stood up" in e["text"].lower() for e in an.feed)
 
     # Walking toward Main Door
     door_line = SimpleNamespace(enabled=True, name="Main Door", point_a=(0.8, 0.2), point_b=(0.8, 0.8))
     for i in range(6):
         d_move = SimpleNamespace(track_id=2, bbox=(100 + i * 25, 100, 200 + i * 25, 400), center=(150 + i * 25, 250))
-        out_m = an.update([d_move], {2: {"posture": "standing", "speed_px_s": 45.0}}, lambda _: {}, [], [door_line], [], 640, 480, now=3.0 + i * 0.2)
+        out_m = an.update([d_move], {2: {"posture": "standing", "speed_px_s": 45.0}}, lambda _: {}, [], [door_line], [], 640, 480, now=75.0 + i * 0.2)
     assert any("Main Door" in a["english"] for a in out_m["actions"])
+
+
+def test_real_world_edge_cases_fist_roasts_and_sahi_dedup():
+    from app.services.detection_service import Detection, DetectionService
+    from app.services.hand_tracker import pick_sign_roast
+
+    # 1. Tight closed upright Fist MUST NOT falsely trigger Chef's Kiss!
+    lm_fist = [(0.50, 0.82)] * 21
+    lm_fist[5] = (0.45, 0.45); lm_fist[8] = (0.46, 0.50)
+    lm_fist[9] = (0.50, 0.44); lm_fist[12] = (0.50, 0.49)
+    lm_fist[13] = (0.55, 0.46); lm_fist[16] = (0.55, 0.51)
+    lm_fist[17] = (0.59, 0.49); lm_fist[20] = (0.58, 0.54)
+    lm_fist[4] = (0.49, 0.52)
+    g, _ = classify_hand_sign_english(lm_fist, [], "Fist")
+    assert g == "Fist"
+
+    # 2. Rotating roast pool produces distinct lines on repeats
+    r1 = pick_sign_roast("Middle Finger")
+    r2 = pick_sign_roast("Middle Finger")
+    assert r1 != r2
+
+    # 3. Real YOLO track (#12) beats transient SAHI track (8501) in deduplication
+    d_yolo = Detection(track_id=12, bbox=(100, 100, 220, 380), confidence=0.62, center=(160, 240), foot_point=(160, 380), camera_id="c", session_id="s")
+    d_sahi = Detection(track_id=8501, bbox=(98, 98, 224, 384), confidence=0.78, center=(161, 241), foot_point=(161, 384), camera_id="c", session_id="s")
+    kept = DetectionService.deduplicate_detections([d_yolo, d_sahi], prefer_ids={12})
+    assert len(kept) == 1 and kept[0].track_id == 12
 

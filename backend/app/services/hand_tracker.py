@@ -94,6 +94,81 @@ SIGN_MEANINGS: Dict[str, str] = {
 }
 
 
+# Multiple rotating roast punchlines for top signs so repeats stay hilarious!
+SIGN_ROAST_POOLS: Dict[str, List[str]] = {
+    "Middle Finger": [
+        "Bold move on company Wi-Fi, buddy!",
+        "Whoa! HR just felt a disturbance!",
+        "Saving that frame for your appraisal!",
+    ],
+    "Double Middle": [
+        "DOUBLE attitude! HR is typing...",
+        "Two hands?! Somebody woke up spicy!",
+        "Maximum rebellion on a budget webcam!",
+    ],
+    "Thumbs Up": [
+        "Wow, bare minimum achieved!",
+        "Approved by the department of meh!",
+        "Cool, want a participation trophy?",
+    ],
+    "Thumbs Down": [
+        "Big hater energy detected!",
+        "Bro is professionally unimpressed!",
+        "Tough crowd in here today!",
+    ],
+    "Peace": [
+        "Fake peace before pure chaos!",
+        "Classic 'I didn't do it' pose!",
+        "Throwing gang signs at a laptop!",
+    ],
+    "Wave": [
+        "Look who finally showed up!",
+        "Waving at an AI? Bold choice!",
+        "Hi bestie, now back to work!",
+    ],
+    "Fist": [
+        "Calm down Mike Tyson, it's just a webcam!",
+        "Tough guy vs Python script. Round 1!",
+        "Who hurt you, bro?!",
+    ],
+    "Loser L": [
+        "Self-roast accepted. Take the L!",
+        "At least you're self-aware!",
+        "Certified L collector!",
+    ],
+    "Chef's Kiss": [
+        "Certified nonsense, served fresh!",
+        "Magnifico! Zero errors... probably!",
+        "Pure chaotic perfection!",
+    ],
+    "OK": [
+        "Suuure, totally 'fine'!",
+        "Definitely NOT fine, blinking SOS!",
+        "Okay boomer, chill!",
+    ],
+    "Rock": [
+        "Air guitar legend, zero tickets sold!",
+        "Calm down rockstar, finish the task!",
+        "Concert cancelled due to deadlines!",
+    ],
+    "Namaste": [
+        "Namaste! Now stop slacking!",
+        "Blessings accepted, bugs still remain!",
+        "Inner peace achieved, outer work ignored!",
+    ],
+}
+_ROAST_COUNTERS: Dict[str, int] = {}
+
+
+def pick_sign_roast(gesture: str) -> str:
+    pool = SIGN_ROAST_POOLS.get(gesture)
+    if pool:
+        idx = _ROAST_COUNTERS.get(gesture, 0)
+        _ROAST_COUNTERS[gesture] = idx + 1
+        return pool[idx % len(pool)]
+    return SIGN_MEANINGS.get(gesture, gesture)
+
+
 def classify_hand_sign_english(
     lm_norm: List[Tuple[float, float]],
     raised: List[int],
@@ -113,11 +188,17 @@ def classify_hand_sign_english(
     n = len(raised)
     rset = set(raised)
 
-    # Check Italian / Chef's Kiss: all 5 fingertips tightly bunched above the wrist!
+    # Check Italian / Chef's Kiss: all 5 fingertips tightly bunched AND extended upward
+    # (prevents a closed upright Fist from falsely triggering Chef's Kiss!)
     tips_spread = max(
         dist(4, 8), dist(4, 12), dist(8, 12), dist(12, 16), dist(16, 20)
     ) / ps
-    if tips_spread < 0.42 and pts[12][1] < pts[0][1] - 0.55 * ps:
+    all_above_mcp = (
+        pts[8][1] < pts[5][1] - 0.12 * ps
+        and pts[12][1] < pts[9][1] - 0.14 * ps
+        and pts[16][1] < pts[13][1] - 0.10 * ps
+    )
+    if tips_spread < 0.42 and all_above_mcp and pts[12][1] < pts[0][1] - 0.58 * ps:
         return "Chef's Kiss", SIGN_MEANINGS["Chef's Kiss"]
 
     # Check Crossed Fingers: index & middle raised very close/crossed
@@ -578,10 +659,15 @@ class HandTracker:
             else:
                 lead = max(out, key=lambda h_: h_.score)
                 self.active_sign = {"gesture": lead.gesture, "english": lead.english, "fingers": lead.fingers_up, "hands": len(out), "ts": now}
-            # Log distinct English sign changes (debounced 1.2s)
+            # Log distinct English sign changes (debounced 1.2s) with rotating roast punchlines!
             g_key = self.active_sign["gesture"]
             if g_key and (g_key != self._last_logged_sign[0] or (now - self._last_logged_sign[1]) > 4.0):
                 self._last_logged_sign = (g_key, now)
+                fresh_roast = pick_sign_roast(g_key)
+                self.active_sign["english"] = fresh_roast
+                for hr in out:
+                    if hr.gesture == g_key:
+                        hr.english = fresh_roast
                 self.phrase_log.appendleft(dict(self.active_sign))
         else:
             out = []
@@ -676,15 +762,22 @@ def draw_hands(out: np.ndarray, hands: List[HandResult]) -> None:
         cv2.rectangle(out, (rx1, ry1 + 2), (rx1 + 3, ry2 - 2), amber if hand.fingers_up == 5 else teal, -1)
         cv2.putText(out, label, (rx1 + 9, ry1 + th + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.44, bright, 1, cv2.LINE_AA)
 
-    # Bottom-center clean English Hand Sign subtitle banner
+    # Bottom-center clean English Hand Sign subtitle banner (auto-scales to NEVER clip on narrow frames!)
     lead = hands[0]
     banner = f"{lead.gesture}  |  \"{lead.english}\""
-    (btw, bth), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, 0.62, 2)
-    bbw, bbh = btw + 32, bth + 18
+    max_text_w = max(120, w - 48)
+    fscale = 0.62
+    thick = 2
+    (btw, bth), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, fscale, thick)
+    if btw > max_text_w:
+        fscale = max(0.36, fscale * (max_text_w / float(btw)))
+        thick = 1 if fscale < 0.48 else 2
+        (btw, bth), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, fscale, thick)
+    bbw, bbh = min(w - 16, btw + 32), bth + 18
     bx = max(8, (w - bbw) // 2)
     by = max(8, h - bbh - 16)
     bl = out.copy()
     cv2.rectangle(bl, (bx, by), (bx + bbw, by + bbh), dark_rim, -1)
     cv2.addWeighted(bl, 0.84, out, 0.16, 0, out)
     cv2.rectangle(out, (bx, by), (bx + bbw, by + bbh), teal_hi, 1)
-    cv2.putText(out, banner, (bx + 16, by + bth + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.62, bright, 2, cv2.LINE_AA)
+    cv2.putText(out, banner, (bx + 16, by + bth + 8), cv2.FONT_HERSHEY_SIMPLEX, fscale, bright, thick, cv2.LINE_AA)

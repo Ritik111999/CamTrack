@@ -127,6 +127,7 @@ class ClickSegmentTracker:
     """Click any object/person point to lock an exact mask & follow it across frames."""
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._fastsam = None
         self._attempted = False
         self.active: bool = False
@@ -200,57 +201,64 @@ class ClickSegmentTracker:
         if len(xs) < 40:
             return {"active": False, "error": "Could not lock object mask at that point."}
         bx1, by1, bx2, by2 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
-        self.mask = mask_out
-        self.bbox_px = (bx1, by1, bx2, by2)
-        self.label = label.strip()[:32] or "Locked Object"
-        self.active = True
-        self.backend = backend
-        self._last_ts = time.time()
-
         # Store anonymous HSV appearance histogram for lightweight frame-to-frame tracking
         roi = frame_bgr[by1:by2 + 1, bx1:bx2 + 1]
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         hist = cv2.calcHist([hsv], [0, 1], mask_out[by1:by2 + 1, bx1:bx2 + 1], [16, 16], [0, 180, 0, 256])
         cv2.normalize(hist, hist, 0, 255, cv2.NORM_MINMAX)
-        self._template_hist = hist
+        with self._lock:
+            self.mask = mask_out
+            self.bbox_px = (bx1, by1, bx2, by2)
+            self.label = label.strip()[:32] or "Locked Object"
+            self.active = True
+            self.backend = backend
+            self._last_ts = time.time()
+            self._template_hist = hist
         return self.status(w, h)
 
     def update(self, frame_bgr: np.ndarray, now: float) -> Optional[Tuple[int, int, int, int]]:
-        """Track locked object smoothly via CamShift back-projection."""
-        if not self.active or self.bbox_px is None or self._template_hist is None:
-            return None
-        if (now - self._last_ts) < 0.08:
-            return self.bbox_px
-        self._last_ts = now
+        """Track locked object smoothly via CamShift back-projection (thread-safe)."""
+        with self._lock:
+            if not self.active or self.bbox_px is None or self._template_hist is None:
+                return None
+            if (now - self._last_ts) < 0.08:
+                return self.bbox_px
+            self._last_ts = now
+            x1, y1, x2, y2 = self.bbox_px
+            hist_copy = self._template_hist
+            cur_mask = self.mask
         h, w = frame_bgr.shape[:2]
-        x1, y1, x2, y2 = self.bbox_px
         bw, bh = max(12, x2 - x1), max(12, y2 - y1)
         try:
             hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
-            bp = cv2.calcBackProject([hsv], [0, 1], self._template_hist, [0, 180, 0, 256], 1)
+            bp = cv2.calcBackProject([hsv], [0, 1], hist_copy, [0, 180, 0, 256], 1)
             term = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 6, 2)
             _, win = cv2.meanShift(bp, (x1, y1, bw, bh), term)
             nx1, ny1, nw, nh = win
-            # Smoothly blend new position (prevents sudden jumps)
             nx1 = int(0.65 * nx1 + 0.35 * x1)
             ny1 = int(0.65 * ny1 + 0.35 * y1)
             nx1 = max(0, min(w - bw, nx1))
             ny1 = max(0, min(h - bh, ny1))
             dx, dy = nx1 - x1, ny1 - y1
-            self.bbox_px = (nx1, ny1, nx1 + bw, ny1 + bh)
-            if self.mask is not None and (dx != 0 or dy != 0):
+            new_mask = cur_mask
+            if cur_mask is not None and (dx != 0 or dy != 0):
                 M = np.float32([[1, 0, dx], [0, 1, dy]])
-                self.mask = cv2.warpAffine(self.mask, M, (w, h))
+                new_mask = cv2.warpAffine(cur_mask, M, (w, h))
+            with self._lock:
+                if self.active:
+                    self.bbox_px = (nx1, ny1, nx1 + bw, ny1 + bh)
+                    self.mask = new_mask
         except Exception:
             pass
         return self.bbox_px
 
     def clear(self) -> None:
-        self.active = False
-        self.bbox_px = None
-        self.mask = None
-        self._template_hist = None
-        self.backend = "none"
+        with self._lock:
+            self.active = False
+            self.bbox_px = None
+            self.mask = None
+            self._template_hist = None
+            self.backend = "none"
 
     def status(self, w: int = 1, h: int = 1) -> dict:
         bn = None
