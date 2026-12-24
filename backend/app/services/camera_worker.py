@@ -1880,9 +1880,9 @@ class CameraWorker:
                     cv2.circle(sil_canvas, (int(kps[0][0]), int(kps[0][1])), max(10, int((bx2 - bx1) * 0.14)), (250, 250, 248), 2, cv2.LINE_AA)
             out = sil_canvas
 
-        # Render surgical 21-point hand / palm / finger skeletons + English Hand Sign subtitle banner
+        # Render surgical 21-point hand / palm / finger skeletons (banner docked in clean HTML ticker below video!)
         if self.show_hands and self._last_hands:
-            draw_hands(out, self._last_hands)
+            draw_hands(out, self._last_hands, show_banner=self.action_narrator.show_commentary)
 
         # Optical flow sparse motion vectors (yellow/red on surge/panic)
         if self.show_flow and self._last_flow.get("vectors_norm"):

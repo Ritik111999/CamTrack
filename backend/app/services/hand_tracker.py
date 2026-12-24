@@ -696,7 +696,7 @@ def _rects_overlap(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int], p
     )
 
 
-def draw_hands(out: np.ndarray, hands: List[HandResult]) -> None:
+def draw_hands(out: np.ndarray, hands: List[HandResult], show_banner: bool = True) -> None:
     """Render surgical 21-point hand skeletons matching VisionTrack Obsidian/Teal/Amber UI."""
     if not hands:
         return
@@ -762,6 +762,8 @@ def draw_hands(out: np.ndarray, hands: List[HandResult]) -> None:
         cv2.rectangle(out, (rx1, ry1 + 2), (rx1 + 3, ry2 - 2), amber if hand.fingers_up == 5 else teal, -1)
         cv2.putText(out, label, (rx1 + 9, ry1 + th + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.44, bright, 1, cv2.LINE_AA)
 
+    if not show_banner:
+        return
     # Bottom-center clean English Hand Sign subtitle banner (auto-scales to NEVER clip on narrow frames!)
     lead = hands[0]
     banner = f"{lead.gesture}  |  \"{lead.english}\""

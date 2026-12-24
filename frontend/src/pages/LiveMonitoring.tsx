@@ -233,6 +233,8 @@ export default function LiveMonitoring() {
   const [calibPoints, setCalibPoints] = useState<number[][]>([]);
   const [replayUrl, setReplayUrl] = useState<string | null>(null);
   const [loadingReplay, setLoadingReplay] = useState(false);
+  const [intelState, setIntelState] = useState<any>(null);
+  const [viewPreset, setViewPreset] = useState<"clean" | "monitor" | "focus" | "fun" | "privacy">("monitor");
   const [layout, setLayout] = useState<Layout>("single");
   const [showInspector, setShowInspector] = useState(true);
   const [tab, setTab] = useState<InspectorTab>("targets");
@@ -494,6 +496,58 @@ export default function LiveMonitoring() {
     }
   }
 
+  async function applyPreset(preset: "clean" | "monitor" | "focus" | "fun" | "privacy") {
+    if (!focusedId) return;
+    setViewPreset(preset);
+    try {
+      if (preset === "clean") {
+        await cameraService.setOverlays(focusedId, {
+          show_boxes: false, show_ids: false, show_confidence: false, show_trails: false,
+          show_dwell: false, show_zones: false, show_lines: false, show_heatmap: false,
+          skeleton_only: false, show_motion: false, show_proximity: false, show_objects: false,
+          show_status: false, show_hands: false, privacy_blur: false, head_blur: false,
+        });
+        await intelligenceService.updateConfig(focusedId, {
+          privacy_mode: "off", show_hands: false, show_flow: false, show_gaze: false,
+          show_ergonomics: false, show_reps: false, show_commentary: false,
+        });
+      } else if (preset === "monitor") {
+        await cameraService.setOverlays(focusedId, {
+          show_boxes: true, show_ids: true, show_confidence: true, show_trails: false,
+          show_dwell: true, show_zones: true, show_lines: true, show_heatmap: false,
+          skeleton_only: false, show_motion: false, show_proximity: false, show_objects: true,
+          show_status: true, show_hands: false, privacy_blur: false, head_blur: false,
+        });
+        await intelligenceService.updateConfig(focusedId, {
+          privacy_mode: "off", show_hands: false, show_flow: false, show_gaze: false,
+          show_ergonomics: false, show_reps: false, show_commentary: false,
+        });
+      } else if (preset === "focus") {
+        await applyTuning({ focus_only: true, focus_style: "spotlight" });
+        await intelligenceService.updateConfig(focusedId, {
+          privacy_mode: "off", show_ghost: true, show_commentary: false, show_flow: false, show_gaze: false,
+        });
+      } else if (preset === "fun") {
+        await cameraService.setOverlays(focusedId, {
+          show_boxes: true, show_ids: true, show_confidence: false, show_trails: false,
+          show_dwell: false, show_zones: false, show_lines: false, show_hands: true,
+          skeleton_only: false, show_motion: false, show_proximity: false, show_status: true,
+        });
+        await intelligenceService.updateConfig(focusedId, {
+          privacy_mode: "off", show_hands: true, show_commentary: false, llm_improv: true,
+        });
+        setTab("ailab");
+      } else if (preset === "privacy") {
+        await intelligenceService.updateConfig(focusedId, {
+          privacy_mode: "silhouette", show_hands: false, show_flow: false, show_gaze: false, show_commentary: false,
+        });
+      }
+      toast.success(`Switched to ${preset.toUpperCase()} view`);
+    } catch {
+      toast.error("Start the camera to switch presets");
+    }
+  }
+
   async function triggerInstantReplay() {
     if (!focusedId) return;
     setLoadingReplay(true);
@@ -507,6 +561,16 @@ export default function LiveMonitoring() {
       setLoadingReplay(false);
     }
   }
+
+  useEffect(() => {
+    if (!focusedId) return;
+    const poll = () => {
+      intelligenceService.state(focusedId).then((r) => setIntelState(r.data)).catch(() => {});
+    };
+    poll();
+    const iv = setInterval(poll, 1600);
+    return () => clearInterval(iv);
+  }, [focusedId]);
 
   async function saveEventClip() {
     if (!focusedId) return;
@@ -585,7 +649,31 @@ export default function LiveMonitoring() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {/* 1-Click Clean Mode Presets */}
+          <div className="hidden md:flex items-center p-0.5 rounded-lg bg-elevated border border-border">
+            {([
+              ["clean", "Clean"],
+              ["monitor", "Monitor"],
+              ["focus", "Focus"],
+              ["fun", "Fun"],
+              ["privacy", "Privacy"],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => applyPreset(key)}
+                className={`px-2 py-1 rounded-md text-[10px] font-semibold transition ${
+                  viewPreset === key
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-secondary hover:text-text"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {/* Layout Segmented Control */}
           <div className="flex items-center p-0.5 rounded-lg bg-elevated border border-border">
             {([
@@ -696,6 +784,18 @@ export default function LiveMonitoring() {
                 calibMode={calibMode && cam.id === focusedId}
                 calibPoints={cam.id === focusedId ? calibPoints : []}
                 onAddCalibPoint={(pt) => setCalibPoints((prev) => (prev.length >= 4 ? prev : [...prev, pt]))}
+                ticker={
+                  cam.id === focusedId
+                    ? intelState?.hand_sign?.active
+                      ? { kind: "sign", text: `${intelState.hand_sign.active.gesture} — “${intelState.hand_sign.active.english}”` }
+                      : intelState?.narration?.live_comment
+                      ? {
+                          kind: intelState.narration.live_comment.source === "ai-improv" ? "ai" : "live",
+                          text: intelState.narration.live_comment.text,
+                        }
+                      : null
+                    : null
+                }
                 selected={cam.id === focusedId}
                 onSelect={() => setFocusedId(cam.id)}
                 onChange={load}
@@ -1272,6 +1372,7 @@ export default function LiveMonitoring() {
                   calibPoints={calibPoints}
                   onClearCalibPoints={() => setCalibPoints([])}
                   onReplay={triggerInstantReplay}
+                  onStateChange={(st) => setIntelState(st)}
                 />
               )}
             </div>
@@ -1336,6 +1437,7 @@ function ProCameraTile({
   calibMode,
   calibPoints,
   onAddCalibPoint,
+  ticker,
   selected,
   onSelect,
   onChange,
@@ -1351,6 +1453,7 @@ function ProCameraTile({
   calibMode?: boolean;
   calibPoints?: number[][];
   onAddCalibPoint?: (pt: number[]) => void;
+  ticker?: { kind: "sign" | "ai" | "live"; text: string } | null;
   selected: boolean;
   onSelect: () => void;
   onChange: () => void;
@@ -1625,6 +1728,24 @@ function ProCameraTile({
           </span>
         )}
       </div>
+
+      {/* Crisp Docked Live Commentary / Hand Sign Ticker (keeps video pixels 100% unobstructed!) */}
+      {ticker && (
+        <div className="px-3 py-1.5 border-t border-border bg-ink text-bg flex items-center gap-2 shrink-0">
+          <span
+            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider shrink-0 ${
+              ticker.kind === "ai"
+                ? "bg-primary text-white"
+                : ticker.kind === "sign"
+                ? "bg-emerald-500 text-white"
+                : "bg-amber-500 text-black"
+            }`}
+          >
+            {ticker.kind === "ai" ? "AI IMPROV" : ticker.kind === "sign" ? "SIGN" : "LIVE"}
+          </span>
+          <span className="text-xs font-medium truncate">{ticker.text}</span>
+        </div>
+      )}
 
       {/* Minimalist Pro Telemetry + Primary Controls Footer */}
       <div className="relative px-3 py-2 border-t border-border bg-sidebar/90 flex flex-wrap items-center justify-between gap-2 shrink-0">

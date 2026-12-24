@@ -83,9 +83,10 @@ class ActionNarrator:
         self.current_actions: Dict[int, dict] = {}
         self.feed: Deque[dict] = deque(maxlen=32)
 
-        # Live floating commentary banner state (drawn on video canvas)
+        # Live floating commentary banner state (shown cleanly in docked HTML ticker below video!)
         self.live_comment: Optional[dict] = None
-        self.show_commentary: bool = True
+        # Default False so video pixels stay 100% clean & unobstructed (opt-in to burn onto MP4s)
+        self.show_commentary: bool = False
 
         # Non-blocking background Ollama LLM Improv (`llama3.2:latest`)
         self.llm_enabled: bool = llm_enabled
