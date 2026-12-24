@@ -707,13 +707,21 @@ class CameraWorker:
                 fps_window_start = now
                 fps_window_frames = 0
 
-            # Full-frame pose pass: responsive when Skeleton/Head-Blur ON, lighter in Focus/Normal mode
+            # Full-frame pose pass (yolov8s-pose @ 640): verifies humans, extracts posture/skeleton,
+            # AND recovers dark/slumped/corner humans missed by YOLO detector!
             full_poses: Dict[int, dict] = {}
+            all_dets = list(result.detections)
             if self.pose_verify_enabled or self.skeleton_only or self.head_blur:
-                p_age = 0.12 if self.skeleton_only else (0.18 if self.head_blur else 0.45)
+                p_age = 0.14 if self.skeleton_only else (0.20 if self.head_blur else 0.45)
                 full_poses = self.detection_service.analyze_full_frame_poses(
-                    frame, result.detections, now, max_age=p_age
+                    frame, all_dets, now, max_age=p_age
                 )
+                fused_dets, fused_poses = self.detection_service.fuse_missed_pose_detections(
+                    all_dets, self.camera_id, self._session_id or "", h, now, min_conf=0.48
+                )
+                if fused_dets:
+                    all_dets.extend(fused_dets)
+                    full_poses.update(fused_poses)
 
             # Precompute active ignore zone polygons (normalized) so detections whose CENTER
             # sits inside a user-drawn ignore mask (e.g. a Zoom/Meet monitor!) are truly excluded
@@ -732,7 +740,7 @@ class CameraWorker:
             tentative_dets = []
             candidates_info = []
             track_meta: Dict[int, dict] = {}
-            for det in result.detections:
+            for det in all_dets:
                 tid = det.track_id
                 hits = self._track_hits.get(tid, 0) + 1
                 self._track_hits[tid] = hits
@@ -768,11 +776,11 @@ class CameraWorker:
                     and tid not in self._confirmed_ids
                 )
                 is_human = True
-                # Pose rejection only drops detections where Pose actually ran & rejected them —
-                # never hard-reject a partially cropped edge/corner person just because pose missed a frame!
+                # Pose rejection only drops very low-conf detections where Pose actually ran & rejected them —
+                # never hard-reject a partially occluded person behind a monitor (#101 at 50%!) or corner person.
                 if (
                     self.pose_verify_enabled
-                    and det.confidence < 0.50
+                    and det.confidence < 0.44
                     and bh_det > h * 0.14
                     and not is_edge_det
                     and pose_info is not None

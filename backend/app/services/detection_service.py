@@ -485,6 +485,8 @@ class DetectionService:
         self._pose_attr_cache: Dict[int, dict] = {}  # track_id -> {posture, hands_up, fall, kps, head_box, ts}
         self._full_pose_cache: List[dict] = []
         self._full_pose_ts: float = -10.0
+        self._pose_fusion_tracks: Dict[int, Tuple[Tuple[float, float, float, float], float]] = {}  # id -> (bbox, ts)
+        self._next_pose_fusion_id: int = 9001
         self._posture_history: Dict[int, Dict[str, float]] = {}  # track_id -> {'min': sh_y_norm, 'max': sh_y_norm}
         self._context_items: List[Tuple[int, Tuple[float, float, float, float], float]] = []
 
@@ -645,15 +647,16 @@ class DetectionService:
             self._full_pose_ts = now
             fresh: List[dict] = []
             try:
-                res = pose.predict(frame, imgsz=480, device="cpu", conf=0.22, verbose=False)[0]
+                res = pose.predict(frame, imgsz=640, device="cpu", conf=0.22, verbose=False)[0]
                 if res.boxes is not None and res.keypoints is not None and res.keypoints.conf is not None:
                     bxy = res.boxes.xyxy.cpu().numpy()
+                    bcf = res.boxes.conf.cpu().numpy() if res.boxes.conf is not None else np.ones(len(bxy))
                     kxy = res.keypoints.xy.cpu().numpy()
                     kcf = res.keypoints.conf.cpu().numpy()
-                    for b, xy, k in zip(bxy, kxy, kcf):
+                    for b, bc, xy, k in zip(bxy, bcf, kxy, kcf):
                         b4 = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
                         kps = [(float(xy[i][0]), float(xy[i][1]), float(k[i])) for i in range(len(k))]
-                        fresh.append({"bbox": b4, "kps": kps})
+                        fresh.append({"bbox": b4, "kps": kps, "conf": float(bc)})
             except Exception as exc:
                 logger.debug("Full-frame pose error: %s", exc)
             self._full_pose_cache = fresh
@@ -738,6 +741,88 @@ class DetectionService:
             self._pose_verdict_cache[det.track_id] = (is_human, now)
             out[det.track_id] = info
         return out
+
+    def fuse_missed_pose_detections(
+        self,
+        existing_dets: List["Detection"],
+        camera_id: str,
+        session_id: str,
+        frame_h: int,
+        now: float,
+        min_conf: float = 0.48,
+    ) -> Tuple[List["Detection"], Dict[int, dict]]:
+        """Recover slumped/dark/corner humans missed by YOLO detector using high-confidence
+        already-computed Pose detections (zero extra model inference, zero duplicate boxes!)."""
+        # Expire stale pose-fusion track slots (>1.5s unseen)
+        for fid in list(self._pose_fusion_tracks.keys()):
+            if (now - self._pose_fusion_tracks[fid][1]) > 1.5:
+                self._pose_fusion_tracks.pop(fid, None)
+
+        recovered: List[Detection] = []
+        pose_meta: Dict[int, dict] = {}
+        used_fusion_ids = set()
+
+        for p in self._full_pose_cache:
+            pc = float(p.get("conf", 0.0))
+            if pc < min_conf:
+                continue
+            kps = p.get("kps") or []
+            head_sh = sum(1 for _, _, c in kps[:7] if c > 0.35)
+            valid_all = sum(1 for _, _, c in kps if c > 0.35)
+            if head_sh < 2 and valid_all < 4:
+                continue
+            pbox = p["bbox"]
+            # Skip any Pose box that already matches/overlaps an existing YOLO detection
+            if any(_iou(pbox, d.bbox) >= 0.25 or _containment(pbox, d.bbox) >= 0.55 for d in existing_dets):
+                continue
+            if any(_iou(pbox, r.bbox) >= 0.30 or _containment(pbox, r.bbox) >= 0.60 for r in recovered):
+                continue
+
+            # Assign stable track ID via IoU matching against recent pose-fusion slots
+            best_fid = None
+            best_iou = 0.25
+            for fid, (prev_box, _) in self._pose_fusion_tracks.items():
+                if fid in used_fusion_ids:
+                    continue
+                sc = _iou(pbox, prev_box)
+                if sc > best_iou:
+                    best_iou = sc
+                    best_fid = fid
+            if best_fid is None:
+                best_fid = self._next_pose_fusion_id
+                self._next_pose_fusion_id += 1
+            used_fusion_ids.add(best_fid)
+            self._pose_fusion_tracks[best_fid] = (pbox, now)
+
+            x1, y1, x2, y2 = self._smooth_bbox(best_fid, pbox)
+            cx = (x1 + x2) * 0.5
+            det = Detection(
+                track_id=best_fid,
+                bbox=(x1, y1, x2, y2),
+                confidence=pc,
+                center=(cx, (y1 + y2) * 0.5),
+                foot_point=(cx, y2),
+                camera_id=camera_id,
+                session_id=session_id,
+            )
+            recovered.append(det)
+
+            sh_hist = self._posture_history.setdefault(best_fid, {})
+            posture, fall = classify_posture(kps, det.bbox, frame_h, shoulder_history=sh_hist)
+            info = {
+                "is_human": True,
+                "posture": posture,
+                "hands_up": False,
+                "fall": fall,
+                "kps": kps,
+                "head_box": None,
+                "ts": now,
+            }
+            self._pose_attr_cache[best_fid] = info
+            self._pose_verdict_cache[best_fid] = (True, now)
+            pose_meta[best_fid] = info
+
+        return recovered, pose_meta
 
     def analyze_person_pose(
         self,
@@ -933,6 +1018,7 @@ class DetectionService:
         self._pose_attr_cache.clear()
         self._full_pose_cache.clear()
         self._full_pose_ts = -10.0
+        self._pose_fusion_tracks.clear()
         self._posture_history.clear()
         self._distractor_boxes.clear()
         self._context_items.clear()

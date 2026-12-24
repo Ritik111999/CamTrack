@@ -321,3 +321,30 @@ def test_split_upper_body_duplicate_suppression():
 
     bw_fg = d_fg.bbox[2] - d_fg.bbox[0]
     assert _containment(d_bg.bbox, d_fg.bbox) < 0.80 or abs(d_bg.center[0] - d_fg.center[0]) > bw_fg * 0.25
+
+
+def test_pose_fusion_recovers_dark_corner_person():
+    from app.services.detection_service import Detection, DetectionService
+
+    ds = DetectionService()
+    # YOLO detected foreground #1 only, missed dark slumped bottom-left corner person
+    existing = [
+        Detection(track_id=1, bbox=(370, 350, 750, 620), confidence=0.88, center=(560, 485), foot_point=(560, 620), camera_id="c", session_id="s")
+    ]
+    kps_good = [(0.0, 0.0, 0.0)] * 17
+    kps_good[0] = (90, 440, 0.7)
+    kps_good[5] = (70, 480, 0.65)
+    kps_good[6] = (120, 480, 0.65)
+    ds._full_pose_cache = [
+        # Duplicate of #1 -> MUST be ignored
+        {"bbox": (372, 348, 748, 618), "kps": kps_good, "conf": 0.90},
+        # Missed dark corner person -> MUST be recovered with stable fusion ID
+        {"bbox": (36, 415, 192, 560), "kps": kps_good, "conf": 0.67},
+    ]
+    rec, meta = ds.fuse_missed_pose_detections(existing, "c", "s", 624, now=1.0, min_conf=0.48)
+    assert len(rec) == 1
+    assert rec[0].track_id == 9001
+    assert meta[9001]["is_human"] is True
+    # Subsequent frame keeps the exact same fusion track ID
+    rec2, _ = ds.fuse_missed_pose_detections(existing, "c", "s", 624, now=1.2, min_conf=0.48)
+    assert len(rec2) == 1 and rec2[0].track_id == 9001
